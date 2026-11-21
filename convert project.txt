@@ -1,0 +1,36 @@
+I'm attaching (1) game-template-starter.zip and (2) my existing project "[PROJECT NAME]".
+Bring my project onto the starter's shell. Do NOT re-implement the shell from the skill
+text: transplant the starter's code, then port my game into it.
+
+Follow skills/00-start-new-game and skills/11-retrofit-existing-project in the starter,
+and read the skills each step points to (08 modes, 06/07 difficulty, 04/05 layouts and maps).
+
+About my game (answer these for me, tell me what you assumed):
+- Type: [real-time / turn-based]; world: [scrolling arena / fixed screen / no spatial world]
+- Players: [max humans], CPU players: [yes/no]
+- Input per player: [e.g. move direction, steer+gas, pick a choice]
+- Win condition: [score at time limit / first to goal / last one standing / teams / series]
+- "Progress" (one number per player that shows who is ahead): [define it]
+- What "help" for weaker players could mean: [e.g. aim assist, bigger pickups, extra time]
+- App name / APP_ID: [name] / [id]. Keep my existing saved settings/profiles: [yes (reuse old localStorage keys) / no]
+
+Steps:
+1. Copy the template into a new folder. Set APP_ID, APP_TITLE, APP_TAGLINE, THEME.
+2. Port MY game rules into src/js/30-modes.js only: one mode per game type, every hook
+   implemented (spawn, start, tick, touch, over, aiTarget, progress, maxProgress, barEnd,
+   status, top, banner, rank, resultText, bestOf, drawItems, marks, options, summary).
+3. Port my movement, character art and world: stepWalker, drawWalker, paintWorld, obstacles().
+   Change NO_INPUT and getInput only if my input shape differs.
+4. Give LEVELS a meaning for my game; keep the Adaptive blend.
+5. Keep saved data readable (migrate old localStorage keys if needed).
+6. Do not change the lobby, settings, pause, results, layouts or maps, except where my game truly needs it.
+   Say what you changed and why.
+7. Run `node tools/build.js --test`. tools/tests/shell.js must pass UNCHANGED; every failure
+   is a missing shell feature, so fix it. Then add a test file for my game's rules.
+8. If Playwright is available run `npm run shots` and review the lobby (empty and joined),
+   a split-screen round, Pause > Settings and the results screen.
+
+Deliver: the project zip (src, tools, tests, skills), the built single HTML file, and a short
+report listing (a) what was ported, (b) what you assumed, (c) anything that still fails or is
+untested (real gamepads, touch, sound, game feel).
+Ask me up to 3 questions first only if something above is missing or unclear.
