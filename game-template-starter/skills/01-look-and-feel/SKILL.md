@@ -50,11 +50,11 @@ function menuRow(cx,y,label,val,o){
 ## 3. Screen conventions
 - Title `min(64, VW/10)` THEME.title centred ~13% down; subtitle 18 px `#ddd`. Compact mode when `VH<640`; dense rows shrink (`dense?20:22`).
 - Hints at the bottom in `hint` colour, 14-15 px, wrapped. Build label bottom-left, "Tab / Select = settings" bottom-right.
-- Player tile: 3 px colour bar, "P1  red", device hint, then rows. HUD per pane: colour bar + name (18 px), level line (14 px, THEME.help when Adaptive helps), rank + status (15 px), timer top-centre, banners at 25% of pane height, 120 px "GO!" in the centre.
+- Player tile: 3 px colour bar, a **shape badge** then "P1  Red" (colour name capitalised), device hint, then rows. HUD per pane: colour bar + name (18 px), level line (14 px, THEME.help when Adaptive helps), rank + status (15 px), timer top-centre, banners at 25% of pane height, 120 px "GO!" in the centre.
 - Touch: 84 px translucent round buttons (or the 150 px joystick); every menu row has a hit rectangle.
 
 ## 4. Colour-independent identity (accessibility)
-Never rely on colour alone. The shell gives each player: a **number on the body** (`c.slot+1`), a **label** in the HUD, and a **shape per colour on maps** (circle, square, triangle, diamond, pentagon, hexagon, octagon, star; setting "Player shapes on maps"). Menus mark the cursor with "▶", not only with colour.
+Never rely on colour alone. Every player has a **colour, a shape and a number**: shapes by colour index (`SHAPE_NAMES`: circle, square, triangle, diamond, star, hexagon, plus, pentagon), numbers P1, P2 ... One setting, **Player marks** (`CFG.ident`: Shape + number / Shape only / Number only), controls it everywhere, and one pair of helpers draws it: `shapePath(x,y,r,i)` and `drawBadge(x,y,r,c,opt)` (`c` = anything with `{color,ci}`). The badge appears **left of "P1  Red"** on every lobby tile, left of the name in the HUD and in the results rows, as the cursor marker on lobby option rows (whose cursor is here), on every map, and **above the character** in the world, scaled up when the camera is zoomed out. Above the character the text is the player's saved name when one is set (and setting **Player names above players** is on), otherwise P1, P2 ...; Guests always show P#.
 
 ## 5. Making a different game keep the look
 Change only `APP_TITLE`, `APP_TAGLINE`, `THEME.floor/frame`, `paintWorld` and the character art. Leave menus, HUD and helpers alone.

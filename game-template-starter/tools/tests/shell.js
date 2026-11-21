@@ -16,6 +16,7 @@ h.clearTexts();step(2);
     const l=find('Keyboard '+(i+1)+':');
     assert(l&&l.fill===C[i]&&l.t==='Keyboard '+(i+1)+':  '+ev('devHint("kb'+i+'")'),'pre-join Keyboard '+(i+1)+' line: text from devHint, drawn in slot '+(i+1)+' colour');
   }
+  assert(find('Keyboard 1:').t==='Keyboard 1:  Keys (Arrows), OK (Enter), Back (Backspace)'&&find('Keyboard 2:').t.startsWith('Keyboard 2:  Keys (WASD)'),'help text starts with a capital: Keys (Arrows), Keys (WASD) ...');
   const cl=find('Controller:');assert(cl&&cl.fill===TH.link&&cl.t==='Controller:  OK (A), Back (B)','pre-join Controller line in THEME.link, text from devHint');
   const nt=find('Controllers appear');assert(nt&&nt.fill===TH.dim,'"Controllers appear..." note in THEME.dim while no pad is listed');
   assert(!['Game','Length','Rounds','Screen','Map','CPU players','Teams'].some(l=>T.some(x=>x.t===l)),'no round option rows before a button is pressed');
@@ -30,6 +31,8 @@ h.setPads([]);
 // ---- join, ready, auto-start
 tap('Enter');assert(ev('slots[0]&&slots[0].dev')==='kb0','kb0 joined slot 0');
 h.clearTexts();step(2);
+assert(h.texts().some(x=>x.t==='P1  Red'),'colour name next to P1 is capitalised (P1  Red)');
+assert(ev('nameOptions()[nameOptions().length-1]')==='+ New','the new-name entry reads "+ New"');
 assert(h.texts().some(x=>x.t==='Length')&&h.texts().some(x=>x.t==='Game'),'round options appear after the first join');
 assert(!h.texts().some(x=>x.t==='Press any button to join'),'pre-join heading and help lines disappear after the first join');
 tap('ArrowDown');tap('ArrowRight');tap('ArrowDown');
@@ -46,7 +49,7 @@ assert(/Paused by/.test(ev('pauseBy')),'pause says who: '+ev('pauseBy'));
 assert(ev('pauseItems()').indexOf('Settings')===1,'pause menu has a Settings entry');
 tap('ArrowDown');tap('Enter');assert(ev('pauseView')==='settings','Pause > Settings opens the in-game settings');
 const live=ev('liveSettings().map(s=>s.id)');
-for(const id of ['screen','map','scope','mapPos','mapPosPane','shapes','hud','sound','touch','debug'])assert(live.includes(id),'in-game setting available: '+id);
+for(const id of ['screen','map','scope','mapPos','mapPosPane','ident','names','hud','sound','touch','debug'])assert(live.includes(id),'in-game setting available: '+id);
 assert(!live.includes('game')&&!live.includes('cpu'),'round rules (game, CPU players) are not changeable in game');
 const m0=ev('CFG.map');tap('ArrowDown');tap('ArrowRight');
 assert(ev('CFG.map')!==m0,'changing a setting in the pause menu applies at once (map '+m0+' -> '+ev('CFG.map')+')');
@@ -107,8 +110,9 @@ assert(ev('layoutPanes().every(p=>{const r=paneMapRect("world",p);return r.x===p
 ev('CFG.mapPosPane="auto";CFG.mapPos="auto"');
 for(const k of ['world','vertical','horizontal']){ev('CFG.map="'+k+'"');step(3);}
 assert(ev('state')==='play','drawing every map kind did not break the round');
-ev('CFG.shapes=false');step(2);ev('CFG.shapes=true');step(2);
-assert(ev('[0,1,2,3,4,5,6,7].every(i=>{markPath(10,10,6,i);return true})'),'all 8 player marker shapes draw');
+for(const m of ['shape','num','both']){ev('CFG.ident="'+m+'"');step(2);}
+assert(ev('[0,1,2,3,4,5,6,7].every(i=>{shapePath(10,10,6,i);return true})')&&ev('SHAPE_NAMES.join()')==='circle,square,triangle,diamond,star,hexagon,plus,pentagon','all 8 player shapes draw (circle, square, triangle, diamond, star, hexagon, plus, pentagon)');
+assert(ev('(()=>{CFG.ident="num";const a=identShape();CFG.ident="shape";const b=identNum();CFG.ident="both";return !a&&!b&&identShape()&&identNum()})()'),'Player marks setting: shape only / number only / both');
 
 // ---- debug overlay
 ev('CFG.debug=false');key('F3');step(2);assert(ev('CFG.debug')===true,'F3 toggles the debug overlay');step(3);key('F3','keyup');tap('F3');assert(ev('CFG.debug')===false,'F3 toggles it off again');
@@ -196,6 +200,19 @@ ev('setSeed(5);buildWorld(true)');const w1=ev('JSON.stringify(G.rocks)+JSON.stri
 ev('setSeed(5);buildWorld(true)');const w2=ev('JSON.stringify(G.rocks)+JSON.stringify(G.items)');
 ev('setSeed(6);buildWorld(true)');const w3=ev('JSON.stringify(G.rocks)+JSON.stringify(G.items)');
 assert(w1===w2,'same seed builds the same world');assert(w1!==w3,'different seed builds a different world');
+
+// ---- names above players: a saved name replaces P1 / P2 above the character; Guests keep P#; a setting turns names off
+ev('toLobby()');step(3);
+ev('slots[0].name="ANNA";slots[1].name="";CFG.ai=0;CFG.names=true;CFG.ident="both";');startPlay();
+h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);
+ assert(T.includes('ANNA')&&!T.includes('P1'),'named player: the name is shown above the character instead of P1');
+ assert(T.includes('P2'),'Guest keeps P2 above the character');}
+ev('CFG.names=false');h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);assert(T.includes('P1')&&!T.includes('ANNA'),'setting "Player names above players" off: P1 again');}
+ev('CFG.names=true;CFG.ident="shape"');h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);assert(T.includes('ANNA')&&!T.includes('P2'),'shape-only marks: Guests show only their shape, named players still show the name');}
+ev('CFG.ident="both"');ev('toLobby()');step(3);
 
 // ---- profiles
 ev('addName("ANNA");getProf("ANNA").rounds++;');

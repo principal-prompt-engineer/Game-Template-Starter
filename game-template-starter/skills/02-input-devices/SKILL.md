@@ -59,7 +59,7 @@ Setting "Touch controls": **Buttons** (`#tL #tR #tU #tD` set `touch.l/r/u/d`) or
 
 ## 7. A = OK, B = Back, and control help text (required)
 - **A = OK, B = Back, as printed on the pad.** Navigation maps OK to `padA(p)` and Back to `padB(p)`: index 0/1 on Xbox-style pads, swapped (1/0) on Nintendo pads via `padSwap`. D-pad and left stick move, Start = pause/menu, Select = settings. Never hard-code button indices 0/1 for OK/Back.
-- **One `devHint(id)` function is the only source of control help text**, used by the lobby (skill 03: pre-join lines and tiles), settings and pause: keyboard scheme `keys (Arrows), OK (Enter), Back (Backspace)` built from the live keymap so rebinding updates it; gamepad `Controller 1: OK (A), Back (B)` (always the printed names, even on Nintendo pads); generic `'pad'` = `OK (A), Back (B)` for the pre-join controller line; touch `Touch`.
+- **One `devHint(id)` function is the only source of control help text**, used by the lobby (skill 03: pre-join lines and tiles), settings and pause: keyboard scheme `Keys (Arrows), OK (Enter), Back (Backspace)` (capital K; `Keys (WASD)`, `Keys (IJKL)`, `Keys (TFGH)`) built from the live keymap so rebinding updates it; gamepad `Controller 1: OK (A), Back (B)` (always the printed names, even on Nintendo pads); generic `'pad'` = `OK (A), Back (B)` for the pre-join controller line; touch `Touch`.
 ```js
 function devHint(id){   // what the buttons are called on this device, shown in the lobby
   const s=SCHEMES.find(x=>x.id===id);

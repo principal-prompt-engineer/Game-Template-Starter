@@ -33,7 +33,7 @@ function optionsChanged(){   // changing shared options clears every Ready so no
 - **Rounds** row (1, 3, 5): a series; see skill 09 section 4 for totals.
 
 ## 3. Name
-Options: `Guest`, saved names, `+ New name` (opens the **letter wheel**: Left/Right letter, Up/Down jump 5, OK adds, Back deletes or cancels to Guest, `✓` or Start finishes; max 8 chars, upper case). `nameTaken(p)` blocks Ready ("that name is already in use"). Leaving the Name row while "+ New name" is selected resets to Guest.
+Options: `Guest`, saved names, `+ New` (opens the **letter wheel**: Left/Right letter, Up/Down jump 5, OK adds, Back deletes or cancels to Guest, `✓` or Start finishes; max 8 chars, upper case). `nameTaken(p)` blocks Ready ("that name is already in use"). Leaving the Name row while "+ New name" is selected resets to Guest.
 
 ## 4. Start
 `lobbyTick`: when every joined player is ready (none in the wheel) count `graceT`; at `GRACE_START` (2.5 s) call `startRound()`. Anyone pressing Back/OK on READY cancels. Touch shows START. CPU players fill `MAX_PLAYERS - humans` up to `CFG.ai`.
@@ -63,7 +63,7 @@ function drawPreJoin(cx,y,compact){
 ```
 
 ## 8. Control help text and gamepad icons (required)
-- **Every player tile** shows its own `devHint(dev)` under the "P1  red" line (12 px, `dim`), so each player sees exactly which keys or buttons are theirs. Text comes from `devHint(id)` (skill 02), so rebinding is reflected.
+- **Every player tile** shows its own `devHint(dev)` under the "P1  Red" line (shape badge to its left) (12 px, `dim`), so each player sees exactly which keys or buttons are theirs. Text comes from `devHint(id)` (skill 02), so rebinding is reflected.
 - **Gamepad icons**: one pad icon per connected controller in the top-right corner, 38 px, spaced 8 px apart. Connected but not joined = see-through white (30% alpha). Joined = solid in the player's colour with `P#` under it. Browsers only report a pad after its first button press, hence the pre-join note.
 - Bottom-right: `Tab / Select = settings   ·   N controller(s)`; bottom-left: the build label. A pending message (`lobbyMsg`, e.g. "Round options changed: ready up again") sits above the footer.
 - **A = OK, B = Back as printed on the pad**, Nintendo swap handled (skill 02 section 7): never hard-code button indices 0/1 for OK/Back.

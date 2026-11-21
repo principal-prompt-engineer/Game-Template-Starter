@@ -5,7 +5,7 @@ description: Use when a game needs a map or progress display with selectable typ
 
 # Maps
 
-Reference: `mapDims`, `anchorRect`, `paneMapRect`, `sharedMapRect`, `mapJobs`, `drawMap`, `markPath` in `src/js/70-layout-maps.js`. Settings (all live): `CFG.map` = `world | vertical | horizontal | off`, `CFG.mapScope` = `pane | shared`, `CFG.mapPos` (shared map) and `CFG.mapPosPane` (per-pane map) = `auto | top-left | top | top-right | left | center | right | bottom-left | bottom | bottom-right`, `CFG.shapes`.
+Reference: `mapDims`, `anchorRect`, `paneMapRect`, `sharedMapRect`, `mapJobs`, `drawMap`, `drawMark` (uses `shapePath` / `drawBadge`) in `src/js/70-layout-maps.js`. Settings (all live): `CFG.map` = `world | vertical | horizontal | off`, `CFG.mapScope` = `pane | shared`, `CFG.mapPos` (shared map) and `CFG.mapPosPane` (per-pane map) = `auto | top-left | top | top-right | left | center | right | bottom-left | bottom | bottom-right`, `CFG.ident` (player marks: both | shape | num), `CFG.names` (names above players).
 
 ## 1. Kinds
 - **world** (overview): arena scaled down (about 28% of pane width): obstacles (`obstacles()`), the mode's `marks()` dots, every player as a marker; the focused player has a white ring.
@@ -35,7 +35,7 @@ function mapJobs(panes){                  // [{kind,rect,focus,clip}] to draw th
 ```
 
 ## 4. Markers and shapes
-Sort by progress; markers closer than 13 px along a bar are offset sideways in alternating lanes. `markPath` draws a shape per colour index (circle, square, triangle, diamond, pentagon, hexagon, octagon, star) when `CFG.shapes` is on, so players are distinguishable without colour.
+Sort by progress; markers closer than 13 px along a bar are offset sideways in alternating lanes. `drawMark` draws the shared player badge (`drawBadge`: colour + shape per colour index, circle, square, triangle, diamond, star, hexagon, plus, pentagon; setting **Player marks**) so players are distinguishable without colour, plus a white ring for the focused player.
 
 ## 5. Drawing order
 World panes, pane HUDs, dividers, maps (so a shared map can overlap dividers), countdown text.
@@ -50,4 +50,4 @@ Use only the bar kinds (they need just `progress()` / `maxProgress()`), or add a
 - [ ] Bars use `progress()/maxProgress()/barEnd()` from the mode; overview uses `obstacles()` and `marks()` (the shell never reads mode data)
 - [ ] Per-pane maps stay inside their pane at every anchor (tested)
 - [ ] Shared count = 1, per-pane = number of panes, off = 0; all nine anchors stay on screen
-- [ ] Focus ring only on per-pane maps; shapes switchable
+- [ ] Focus ring only on per-pane maps; Player marks setting respected

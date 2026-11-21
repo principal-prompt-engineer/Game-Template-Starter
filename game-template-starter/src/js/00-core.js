@@ -35,7 +35,9 @@ const WW=2600, WH=1700;                  // world size
 const MAX_SLOTS=8, MAX_PLAYERS=8;        // one per colour; CPU players fill what is left
 const WALK={max:230,acc:9,r:15};         // top speed px/s, acceleration (1/s), body radius
 const COLORS=['#e63946','#2a9df4','#ffd23f','#3ddc84','#ff8c42','#b862e8','#f2f2f2','#ff5fa2'];
-const COLOR_NAMES=['red','blue','yellow','green','orange','purple','white','pink'];
+const COLOR_NAMES=['Red','Blue','Yellow','Green','Orange','Purple','White','Pink'];
+const SHAPE_NAMES=['circle','square','triangle','diamond','star','hexagon','plus','pentagon'];   // one shape per player colour (drawn by shapePath)
+const IDENTS=['both','shape','num'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only'};
 const CRASH_V=150, GRACE_START=2.5, FIRST_FIN_TIMEOUT=20;
 const NO_INPUT={mx:0,my:0};   // the shape of one player's input; change it here and in getInput() for a different game
 /* the look: dark warm backdrop, translucent black overlays, yellow titles, grey labels, white values, green = go */
@@ -55,7 +57,7 @@ const SERIES=[1,3,5], TOUCH_MODES=['buttons','stick'];
 const SCREEN_NAMES={shared:'One shared screen',vertical:'Vertical split (side by side)',horizontal:'Horizontal split (stacked)',grid:'Grid split'};
 const MAP_NAMES={world:'Overview map',vertical:'Vertical position bar',horizontal:'Horizontal position bar',off:'No map'};
 const SCOPE_NAMES={pane:'One per player pane',shared:'One shared map'};
-const CFG=Object.assign({mode:0,len:{},opt:{},series:1,ai:2,screen:'vertical',map:'world',mapScope:'pane',mapPos:'auto',mapPosPane:'auto',shapes:true,touchMode:'buttons',keys:{},debug:false,padLayout:'auto',sound:true,hud:1},lsGet(LS_CFG,{}));
+const CFG=Object.assign({mode:0,len:{},opt:{},series:1,ai:2,screen:'vertical',map:'world',mapScope:'pane',mapPos:'auto',mapPosPane:'auto',ident:'both',names:true,touchMode:'buttons',keys:{},debug:false,padLayout:'auto',sound:true,hud:1},lsGet(LS_CFG,{}));
 if(SCREENS.indexOf(CFG.screen)<0)CFG.screen='vertical';
 if(MAPS.indexOf(CFG.map)<0)CFG.map='world';
 if(SCOPES.indexOf(CFG.mapScope)<0)CFG.mapScope='pane';
@@ -67,6 +69,7 @@ if(MAP_POS.indexOf(CFG.mapPos)<0)CFG.mapPos='auto';
 if(MAP_POS.indexOf(CFG.mapPosPane)<0)CFG.mapPosPane='auto';
 if(SERIES.indexOf(CFG.series)<0)CFG.series=1;
 if(TOUCH_MODES.indexOf(CFG.touchMode)<0)CFG.touchMode='buttons';
-CFG.shapes=CFG.shapes!==false;CFG.debug=!!CFG.debug;
+if(IDENTS.indexOf(CFG.ident)<0)CFG.ident='both';
+CFG.names=CFG.names!==false;CFG.debug=!!CFG.debug;
 function saveCfg(){lsSet(LS_CFG,CFG);}
 const isMuted=()=>!CFG.sound;

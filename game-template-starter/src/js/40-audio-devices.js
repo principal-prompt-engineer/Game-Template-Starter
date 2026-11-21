@@ -28,7 +28,7 @@ function rebuildKeymap(){
   SCHEMES.forEach((s,i)=>{
     Object.assign(s,DEFAULT_KEYS[i],CFG.keys[s.id]||{});
     s.okn=keyName(s.ok);s.bkn=keyName(s.bk);
-    s.hint='keys ('+(CFG.keys[s.id]?[s.l,s.u,s.d,s.r].map(keyName).join(' '):s.n)+'), OK ('+s.okn+'), Back ('+s.bkn+')';
+    s.hint='Keys ('+(CFG.keys[s.id]?[s.l,s.u,s.d,s.r].map(keyName).join(' '):s.n)+'), OK ('+s.okn+'), Back ('+s.bkn+')';
     KEYMAP[s.l]=[s.id,'left'];KEYMAP[s.r]=[s.id,'right'];KEYMAP[s.u]=[s.id,'up'];KEYMAP[s.d]=[s.id,'down'];KEYMAP[s.ok]=[s.id,'ok'];KEYMAP[s.bk]=[s.id,'back'];
   });
   KEYMAP.Escape=['kb','esc'];KEYMAP.Tab=['kb','settings'];KEYMAP.F3=['kb','debug'];

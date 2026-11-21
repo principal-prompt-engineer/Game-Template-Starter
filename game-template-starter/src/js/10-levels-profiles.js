@@ -54,4 +54,4 @@ function deleteName(n){
   for(const p of slots)if(p&&p.name===n){p.name='';p.nameSel=0;}
 }
 function deleteAllNames(){profiles={order:[],by:{}};saveProfiles();for(const p of slots)if(p){p.name='';p.nameSel=0;}}
-const nameOptions=()=>['Guest'].concat(profiles.order,['+ New name']);
+const nameOptions=()=>['Guest'].concat(profiles.order,['+ New']);

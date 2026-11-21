@@ -66,19 +66,10 @@ function sharedMapRect(kind,panes){       // one map for everybody: settable (CF
   if(kind==='horizontal')return {x:(VW-d.w)/2,y:hDiv?VH/2-d.h/2:VH-d.h-(IS_TOUCH?130:16),w:d.w,h:d.h};
   return {x:vDiv||hDiv?VW/2-d.w/2:VW-d.w-10,y:hDiv?VH/2-d.h/2:10,w:d.w,h:d.h};
 }
-/* player marker: colour + a shape per colour (circle, square, triangle, diamond, pentagon, hexagon, octagon, star) so it reads without colour */
-function markPath(x,y,r,i){
-  ctx.beginPath();
-  if(!CFG.shapes||i%8===0){ctx.arc(x,y,r,0,7);return;}
-  const poly=(n,rot,rr)=>{for(let k=0;k<n;k++){const a=rot+k*2*Math.PI/n;k?ctx.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr):ctx.moveTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr);}ctx.closePath();};
-  const k=i%8;
-  if(k===1)poly(4,Math.PI/4,r*1.2);else if(k===2)poly(3,-Math.PI/2,r*1.3);else if(k===3)poly(4,0,r*1.35);
-  else if(k===4)poly(5,-Math.PI/2,r*1.15);else if(k===5)poly(6,0,r*1.1);else if(k===6)poly(8,Math.PI/8,r*1.1);
-  else{for(let q=0;q<10;q++){const a=-Math.PI/2+q*Math.PI/5,rr=q%2?r*.55:r*1.4;q?ctx.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr):ctx.moveTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr);}ctx.closePath();}
-}
+/* player marker on maps: the same badge (colour + shape per colour) as everywhere else, plus a white ring for the focused player */
 function drawMark(x,y,r,c,focus){
-  markPath(x,y,r,c.ci);ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=1.5;ctx.stroke();ctx.fill();
-  if(focus){markPath(x,y,r+3,c.ci);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();}
+  drawBadge(x,y,r,c,{map:true});
+  if(focus){shapePath(x,y,r+3,identShape()?c.ci:0);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();}
 }
 function mapJobs(panes){                  // [{kind,rect,focus,clip}] to draw this frame
   const kind=CFG.map;if(kind==='off')return [];

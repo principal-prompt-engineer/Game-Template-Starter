@@ -1,6 +1,6 @@
 ---
 name: settings-pause-results
-description: Use when a game needs the family's menu system: a tabbed Settings screen (Game, Display, Players, Controls, Controllers, About) built by one buildPanel(), a pause menu that says who paused and has an in-game Settings view with the live subset of settings (screen layout, maps and map positions, shapes, HUD, sound, touch mode, debug), a results screen with Overall / By-class columns and series totals, key rebinding, mouse/touch hit rectangles, press-again deletes and saved profiles. Universal. Do not use for games with a single fixed screen and no options.
+description: Use when a game needs the family's menu system: a tabbed Settings screen (Game, Display, Players, Controls, Controllers, About) built by one buildPanel(), a pause menu that says who paused and has an in-game Settings view with the live subset of settings (screen layout, maps and map positions, player marks, names above players, HUD, sound, touch mode, debug), a results screen with Overall / By-class columns and series totals, key rebinding, mouse/touch hit rectangles, press-again deletes and saved profiles. Universal. Do not use for games with a single fixed screen and no options.
 ---
 
 # Settings, pause, results, profiles (universal)

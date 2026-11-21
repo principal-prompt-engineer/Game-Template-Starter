@@ -17,6 +17,31 @@ function rrect(x,y,w,h,r,fill,stroke,lw){
   if(fill){ctx.fillStyle=fill;ctx.fill();}
   if(stroke){ctx.lineWidth=lw||2;ctx.strokeStyle=stroke;ctx.stroke();}
 }
+/* PLAYER MARKS: every player has a colour AND a shape (SHAPE_NAMES, by colour index) and a number (P1, P2 ...). CFG.ident picks both / shape only / number only.
+   The same badge is used in the lobby (left of "P1  Red"), HUD, results, maps and above the character. */
+function shapePath(x,y,r,i){
+  ctx.beginPath();
+  const poly=(n,rot,rr)=>{for(let k=0;k<n;k++){const a=rot+k*2*Math.PI/n,px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;if(k)ctx.lineTo(px,py);else ctx.moveTo(px,py);}ctx.closePath();};
+  switch(((i%8)+8)%8){
+    case 0:ctx.arc(x,y,r,0,7);break;                                   // circle
+    case 1:ctx.rect(x-r*.85,y-r*.85,r*1.7,r*1.7);break;                // square
+    case 2:poly(3,-Math.PI/2,r*1.2);break;                             // triangle
+    case 3:poly(4,-Math.PI/2,r*1.25);break;                            // diamond
+    case 4:for(let k=0;k<10;k++){const a=-Math.PI/2+k*Math.PI/5,rr=k%2?r*.5:r*1.2,px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;if(k)ctx.lineTo(px,py);else ctx.moveTo(px,py);}ctx.closePath();break;   // star
+    case 5:poly(6,0,r*1.1);break;                                      // hexagon
+    case 6:{const t=r*.4;ctx.moveTo(x-t,y-r);ctx.lineTo(x+t,y-r);ctx.lineTo(x+t,y-t);ctx.lineTo(x+r,y-t);ctx.lineTo(x+r,y+t);ctx.lineTo(x+t,y+t);ctx.lineTo(x+t,y+r);ctx.lineTo(x-t,y+r);ctx.lineTo(x-t,y+t);ctx.lineTo(x-r,y+t);ctx.lineTo(x-r,y-t);ctx.lineTo(x-t,y-t);ctx.closePath();break;}   // plus
+    default:poly(5,-Math.PI/2,r*1.15);                                 // pentagon
+  }
+}
+const identShape=()=>CFG.ident!=='num', identNum=()=>CFG.ident!=='shape';
+function drawBadge(x,y,r,c,opt){   // c = anything with {color, ci}; opt.map = thin outline for small map markers
+  ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=opt&&opt.map?1.5:3;
+  shapePath(x,y,r,identShape()?c.ci:0);ctx.fill();ctx.stroke();
+}
+/* what is written above a player in the world: their saved name (if set and CFG.names is on), otherwise P1, P2 ... (when numbers are shown) */
+function tagText(c){return (CFG.names&&c.profName)?c.profName:(identNum()?c.tag:'');}
+
+let paneZoom=1;   // camera zoom of the pane being drawn: tags above players are enlarged when zoomed out so they stay readable
 function drawWalker(c){
   ctx.save();ctx.translate(c.x,c.y);
   if(c.inv>0&&Math.floor(c.inv*10)%2)ctx.globalAlpha=.4;
@@ -28,19 +53,25 @@ function drawWalker(c){
   const fx=sp>10?c.vx/sp:0,fy=sp>10?c.vy/sp:1;               // eyes look where the walker is heading
   ctx.fillStyle='#fff';for(const s of[-1,1]){ctx.beginPath();ctx.arc(-fy*s*5+fx*5,bob+fx*s*5+fy*5,4,0,7);ctx.fill();}
   ctx.fillStyle='#000';for(const s of[-1,1]){ctx.beginPath();ctx.arc(-fy*s*5+fx*7,bob+fx*s*5+fy*7,2,0,7);ctx.fill();}
-  if(c.human){ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillText(String(c.slot+1),0,bob+WALK.r*.95);}   // player number on the body: identity without colour
   ctx.restore();
   if(c.human){
-    ctx.save();ctx.translate(c.x,c.y-34);ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=3;
-    ctx.beginPath();ctx.moveTo(-9,-8);ctx.lineTo(9,-8);ctx.lineTo(0,3);ctx.closePath();ctx.stroke();ctx.fill();
-    ctx.font='bold 15px system-ui';ctx.textAlign='center';ctx.strokeText(c.tag,0,-14);ctx.fillStyle='#fff';ctx.fillText(c.tag,0,-14);
-    if(c.stunT>0){ctx.fillStyle=THEME.title;ctx.fillText('*  *',0,-30);}
+    const k=clamp(.8/paneZoom,1,2.2);
+    ctx.save();ctx.translate(c.x,c.y-28-6*k);ctx.scale(k,k);
+    const label=tagText(c),sh=identShape();
+    ctx.font='bold 15px system-ui';ctx.textAlign='center';
+    const tw=label?ctx.measureText(label).width:0,total=tw+(sh&&label?20:0)+(sh&&!label?16:0),x0=-total/2;
+    if(sh)drawBadge(x0+8,-18,8,c);                                      // shape in the player colour
+    if(label){ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.fillStyle='#fff';const tx=x0+(sh?20:0)+tw/2;ctx.strokeText(label,tx,-13);ctx.fillText(label,tx,-13);}
+    ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(-6,-4);ctx.lineTo(6,-4);ctx.lineTo(0,4);ctx.closePath();ctx.stroke();ctx.fill();
+    if(c.stunT>0){ctx.fillStyle=THEME.title;ctx.fillText('*  *',0,-34);}
     ctx.restore();
   }
 }
 function drawWorldPane(p){
   ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();
   ctx.fillStyle=THEME.bg;ctx.fillRect(p.x,p.y,p.w,p.h);
+  paneZoom=p.cam.s;
   ctx.translate(p.x+p.w/2,p.y+p.h/2);ctx.scale(p.cam.s,p.cam.s);ctx.translate(-p.cam.x,-p.cam.y);
   if(world)ctx.drawImage(world,0,0,WW,WH);
   curMode().drawItems(ctx);
@@ -51,7 +82,8 @@ function drawWorldPane(p){
 function playerLines(c,st,x,y,hs){
   const pl=st.indexOf(c)+1;
   ctx.fillStyle=c.color;ctx.fillRect(x,y-18*hs,6,44*hs);
-  txt(c.label,x+14,y,18*hs,THEME.text);
+  const bw=14*hs;drawBadge(x+14+bw*.6,y-6*hs,bw*.5,c);                      // badge left of the name
+  txt(c.label,x+14+bw*1.5,y,18*hs,THEME.text);
   txt(lvLabel(c),x+14,y+22*hs,14*hs,c.lv===LV_ADAPTIVE&&c.assist>.02?THEME.help:THEME.info);
   txt(`${ordinal(pl)} / ${players.length}   ${curMode().status(c)}`,x+14,y+42*hs,15*hs,THEME.text);
 }
@@ -116,12 +148,15 @@ function lhit(x,y,w,h,fn){hits.push({x:LT.ox+x*LT.s,y:LT.oy+y*LT.s,w:w*LT.s,h:h*
 function drawPlayer(p,cx,y0,colW,bh,sz,rh){
   const col=COLORS[p.slot],hl=!p.ready&&!p.wheel;
   ctx.fillStyle=col;ctx.fillRect(cx-colW*.42,y0,colW*.84,3);
-  txt('P'+(p.slot+1)+'  '+COLOR_NAMES[p.slot],cx,y0+26,18,col,'center');
+  const head='P'+(p.slot+1)+'  '+COLOR_NAMES[p.slot];
+  ctx.font='bold 18px system-ui,sans-serif';const hw=ctx.measureText(head).width;
+  drawBadge(cx-hw/2-16,y0+20,10,{color:col,ci:p.slot});                  // shape badge to the left of "P1  Red"
+  txt(head,cx+10,y0+26,18,col,'center');
   txt(devHint(p.dev),cx,y0+44,12,THEME.dim,'center',false);
   if(p.wheel){drawWheel(p,cx-colW/2,y0+48,colW,bh-48);return;}
   const newName=p.nameSel===nameOptions().length-1;
   const rows=[
-    {k:'Name',v:newName?'+ New name':(p.name||'Guest'),adj:true,fn:()=>{leaveNameRow(p);p.row=0;}},
+    {k:'Name',v:newName?'+ New':(p.name||'Guest'),adj:true,fn:()=>{leaveNameRow(p);p.row=0;}},
     {k:'Level',v:LEVELS[p.lv].name,adj:true,fn:()=>{leaveNameRow(p);p.row=1;p.lv=(p.lv+1)%LEVELS.length;}},
     {k:'Ready',v:p.ready?'READY!':'not yet',adj:false,col:p.ready?THEME.go:'#888',fn:()=>{leaveNameRow(p);p.row=2;if(p.ready){p.ready=false;graceT=0;}else if(canReady(p)){p.ready=true;graceT=0;}}}];
   rows.forEach((r,i)=>{
@@ -187,7 +222,7 @@ function drawLobby(){
     menuRow(cx,y,r.label,r.val(),{sz,sel,adj:true});
     ctx.font='bold '+sz+'px system-ui,sans-serif';
     const lw=ctx.measureText((sel?'▶ ':'')+r.label).width;
-    here.forEach((p,k)=>{ctx.fillStyle=COLORS[p.slot];ctx.fillRect(cx-14-lw-22-k*14,y-sz*.8,10,sz*.8);});   // whose cursor is here
+    here.forEach((p,k)=>drawBadge(cx-14-lw-18-k*18,y-sz*.32,sz*.3,{color:COLORS[p.slot],ci:p.slot},{map:true}));   // whose cursor is here: that player's badge
     hits.push({x:cx-300,y:y-sz,w:600,h:rh,fn:()=>{r.adj(1);optionsChanged();}});
     y+=rh;
   });
@@ -347,7 +382,8 @@ function drawResults(){
   results.overall.forEach((c,i)=>{
     const y=y0+36+i*rowH;
     ctx.fillStyle=c.color;ctx.fillRect(lx,y-rowH*.62,6,rowH*.8);
-    txt((i+1)+'.  '+c.label,lx+14,y,rowH*.62,'#fff');
+    drawBadge(lx+20,y-rowH*.22,rowH*.27,c);
+    txt((i+1)+'.  '+c.label,lx+44,y,rowH*.62,'#fff');
     txt(curMode().resultText(c),lx+colW,y,rowH*.6,c.finished||c.score?'#fff':THEME.hint,'right');
   });
   if(results.classes.length){
@@ -356,7 +392,8 @@ function drawResults(){
     for(const cl of results.classes){
       txt(LEVELS[cl.lv].name,rx,y,rowH*.62,THEME.title,null,false);y+=rowH*.9;
       cl.list.forEach((c,i)=>{
-        txt((i+1)+'. '+c.label,rx+14,y,rowH*.58,'#fff',null,false);
+        drawBadge(rx+16,y-rowH*.2,rowH*.26,c);
+        txt((i+1)+'. '+c.label,rx+34,y,rowH*.58,'#fff',null,false);
         txt(curMode().resultText(c),rx+colW,y,rowH*.56,c.finished?'#fff':THEME.hint,'right',false);
         y+=rowH*.85;
       });

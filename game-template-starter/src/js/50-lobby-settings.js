@@ -12,8 +12,10 @@ const SETTINGS=[
   note:'Where the single shared map sits on the whole screen. Automatic puts it on the dividers between the panes.'},
  {id:'mapPosPane',label:'Pane map position',live:true,val:()=>MAP_POS_NAMES[CFG.mapPosPane],adj:d=>{CFG.mapPosPane=cyc(MAP_POS,CFG.mapPosPane,d);saveCfg();},
   note:'Where each per-player map sits inside its pane. Automatic uses the best corner or edge for the map type.'},
- {id:'shapes',label:'Player shapes on maps',live:true,val:()=>onoff(CFG.shapes),adj:d=>{CFG.shapes=!CFG.shapes;saveCfg();},
-  note:'Each player colour also has its own shape (circle, square, triangle ...) so players can be told apart without colour.'},
+ {id:'ident',label:'Player marks',live:true,val:()=>IDENT_NAMES[CFG.ident],adj:d=>{CFG.ident=cyc(IDENTS,CFG.ident,d);saveCfg();},
+  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), or both. Shown next to each name in the lobby and results, above the player, in the HUD and on the maps.'},
+ {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names),adj:d=>{CFG.names=!CFG.names;saveCfg();},
+  note:'On: a player who picked a saved name (not Guest) shows that name above their character instead of P1, P2 ... Guests always show P1, P2 ... Off: always P1, P2 ...'},
  {id:'hud',label:'HUD size',live:true,val:()=>['Small','Medium','Large'][[.85,1,1.25].indexOf(CFG.hud)]||'Medium',adj:d=>{
     const v=[.85,1,1.25];let i=v.indexOf(CFG.hud);if(i<0)i=1;i=clamp(i+d,0,2);CFG.hud=v[i];saveCfg();}},
  {id:'sound',label:'Sound',live:true,val:()=>onoff(CFG.sound),adj:d=>{CFG.sound=!CFG.sound;saveCfg();}},
@@ -48,7 +50,7 @@ function leaveSlot(p){slots[p.slot]=null;graceT=0;}
 function syncSel(p){const o=nameOptions();const i=p.name?o.indexOf(p.name):0;p.nameSel=i<0?0:i;if(i<0)p.name='';}
 function applyNameSel(p){const o=nameOptions();p.name=(p.nameSel===0||p.nameSel===o.length-1)?'':o[p.nameSel];}
 function nameTaken(p){return !!p.name&&slots.some(q=>q&&q!==p&&q.name===p.name);}
-function leaveNameRow(p){   // moving off Name while "+ New name" is still selected would leave a player who cannot ready: go back to Guest
+function leaveNameRow(p){   // moving off Name while "+ New" is still selected would leave a player who cannot ready: go back to Guest
   if(p.row===0&&p.nameSel===nameOptions().length-1){p.nameSel=0;p.name='';}
 }
 function canReady(p){return p.nameSel!==nameOptions().length-1&&!nameTaken(p);}
@@ -135,7 +137,7 @@ function buildPanel(cat,maxW){
     info('Difficulty levels (picked per player in the lobby)',THEME.title,16);
     LV_SHOW.forEach(i=>info(LEVELS[i].name+': '+LEVELS[i].desc,THEME.info,13));
     info('Saved players ('+profiles.order.length+')',THEME.title,16);
-    if(!profiles.order.length)info('None yet. Pick "+ New name" in the lobby to create one.',THEME.dim,13);
+    if(!profiles.order.length)info('None yet. Pick "+ New" in the lobby to create one.',THEME.dim,13);
     for(const n of profiles.order){
       const p=getProf(n),key='del:'+n;
       item(n+'   '+p.rounds+' rounds, '+p.pts+' pts, '+p.overall+' wins',set.confirm===key?'Press again to delete':'Delete',()=>{

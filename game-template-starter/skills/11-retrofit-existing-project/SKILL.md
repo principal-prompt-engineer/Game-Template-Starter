@@ -43,7 +43,9 @@ Skipping a unit usually breaks a later one silently; the test names below say wh
 | Rebinding keys | `startRebind`, `captureKey`, `rebuildKeymap`, `resetKeys`, `drawCapture` | 02 | `rebinding` |
 | Touch buttons / joystick | `bindStick`, `applyTouchMode` | 02 | `joystick mode` |
 | Split screen layouts and clamped cameras | `layoutPanes`, `splitDims`, `camTarget`, `updateCams`, `snapCams` | 04 | `cameras stay inside` |
-| Maps: kinds, scope, settable positions, shapes | `mapJobs`, `anchorRect`, `paneMapRect`, `sharedMapRect`, `drawMap`, `markPath`, `drawMark` | 05 | `shared map position` |
+| Maps: kinds, scope, settable positions | `mapJobs`, `anchorRect`, `paneMapRect`, `sharedMapRect`, `drawMap`, `drawMark` | 05 | `shared map position` |
+| Player marks: shape + number badges everywhere (lobby, HUD, results, maps, above players) | `shapePath`, `drawBadge`, `identShape`, `identNum` | 01 | `player shapes draw` |
+| Names above players (saved name replaces P#; setting) | `tagText`, `nameOptions` | 01 | `names above players` |
 | Levels, prm(), Adaptive | `prm`, `lvLabel`, `adaptiveStep` | 07 | `Adaptive` |
 | Game-mode hook contract | `curMode`, `lenOf`, `obstacles` | 08 | `every mode implements` |
 | One SETTINGS list for Display and Pause > Settings | `liveSettings`, `buildPanel` | 09 | `in-game settings` |
@@ -60,7 +62,8 @@ Skipping a unit usually breaks a later one silently; the test names below say wh
 - No pad icons or per-tile control help; footer "Tab / Select = settings . N controllers" missing
 - Settings and Pause > Settings defined twice (they must share the `SETTINGS` list)
 - `Math.random` left in game code; game code reading mode data (`G.items`) instead of `marks()` / `obstacles()`
-- Colour-only player identity (no number on the body, no marker shapes)
+- Colour-only player identity: no shape badges (left of P1 / P2 in the lobby, HUD, results, maps) and no tag above the character
+- Text details: `Keys (Arrows)` with a capital K, `+ New` (not `+ New name`), capitalised colour names (`P1  Red`), saved name above the player instead of P1
 - No series totals, no F3 overlay, no key rebinding, no touch joystick
 
 ## Checklist
