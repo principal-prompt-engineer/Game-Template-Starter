@@ -77,7 +77,11 @@ const padA=p=>padSwap(p)?1:0, padB=p=>padSwap(p)?0:1;
 ```
 - In play, pad actions are separate from menu actions; do not let a menu press leak into play, or the reverse.
 
+## 8. Diagnostics: last key per player (F3)
+`notePress(dev,label)` stores `lastPress[dev]` whenever a player's key, pad button or touch control is pressed (keyboard: in the `keydown` handler for scheme keys; pads: in `pollPads` for A / B / Start / Select / any button and the first press of each direction; touch: buttons and joystick). Labels are `glyph  action`: `→  Right`, `D  Right`, `Space  OK`, `A  OK`, `Joystick`. With the debug overlay on (F3 or Settings), `drawKeyLog` shows a chip with the player's badge, `P#` and the label **in that player's pane and keeps it until their next press** (a brief white flash marks a new press; releases do not clear it). `keyLogLayout` puts each chip in the first free spot (bottom-right, bottom-left, bottom-centre, above the debug panel, mid-height, under the timer) that does not overlap the pane's map, the shared map, the debug panel, the touch controls or another chip; on a shared screen the chips stack. Tests cover recording, persistence, no overlap for every map kind / scope / position, and pads.
+
 ## Checklist
+- [ ] Diagnostics: last press recorded per device and drawn in that player's pane without overlapping maps or the debug panel
 - [ ] A = OK and B = Back via `padA/padB` (Nintendo swap); `devHint` is the single source of help text
 - [ ] Every control source returns the `NO_INPUT` shape
 - [ ] Menus use nav events only; gameplay uses `getInput` only

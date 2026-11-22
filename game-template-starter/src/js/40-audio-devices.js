@@ -48,6 +48,12 @@ function captureKey(code){
   capture.msg='';capture.keys[BIND_STEPS[capture.step][0]]=code;capture.step++;
   if(capture.step>=BIND_STEPS.length){CFG.keys[sid]=capture.keys;saveCfg();rebuildKeymap();capture=null;}
 }
+/* DIAGNOSTICS: the last key / button each device pressed, kept until its next press (the F3 overlay shows it in that player's pane) */
+const lastPress={};
+const ARROW_GLYPH={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓'};
+const DIR_GLYPH={left:'←',right:'→',up:'↑',down:'↓'};
+const ACT_LABEL={left:'Left',right:'Right',up:'Up',down:'Down',ok:'OK',back:'Back',menu:'Menu',settings:'Settings',any:'Button'};
+function notePress(dev,label){lastPress[dev]={label,t:performance.now()};}
 function resetKeys(){CFG.keys={};saveCfg();rebuildKeymap();}
 const keys={}, navQ=[], padSt={};
 const touch={l:0,r:0,u:0,d:0,sx:0,sy:0};
@@ -93,7 +99,8 @@ addEventListener('keydown',e=>{
   if(e.code==='Tab'||e.code==='F3'||e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
   audioInit();
   if(e.repeat)return;
-  const m=KEYMAP[e.code];if(m)navQ.push({dev:m[0],act:m[1]});
+  const m=KEYMAP[e.code];
+  if(m){navQ.push({dev:m[0],act:m[1]});if(m[0]!=='kb')notePress(m[0],(ARROW_GLYPH[e.code]||keyName(e.code))+'  '+ACT_LABEL[m[1]]);}
 });
 addEventListener('keyup',e=>{keys[e.code]=false;});
 
@@ -104,17 +111,17 @@ function pollPads(){
     const bt=Array.from(p.buttons,b=>!!b.pressed);
     let any=false;for(let i=0;i<bt.length;i++)if(bt[i]&&!st.b[i])any=true;
     const edge=i=>bt[i]&&!st.b[i];
-    if(edge(padA(p)))navQ.push({dev:id,act:'ok'});
-    else if(edge(padB(p)))navQ.push({dev:id,act:'back'});
-    else if(edge(9))navQ.push({dev:id,act:'menu'});
-    else if(edge(8))navQ.push({dev:id,act:'settings'});
-    else if(any)navQ.push({dev:id,act:'any'});
+    if(edge(padA(p))){navQ.push({dev:id,act:'ok'});notePress(id,'A  OK');}
+    else if(edge(padB(p))){navQ.push({dev:id,act:'back'});notePress(id,'B  Back');}
+    else if(edge(9)){navQ.push({dev:id,act:'menu'});notePress(id,'Start  Menu');}
+    else if(edge(8)){navQ.push({dev:id,act:'settings'});notePress(id,'Select  Settings');}
+    else if(any){navQ.push({dev:id,act:'any'});notePress(id,'Button');}
     const ax=p.axes[0]||0,ay=p.axes[1]||0;
     const dirs={left:bt[14]||ax<-.5,right:bt[15]||ax>.5,up:bt[12]||ay<-.5,down:bt[13]||ay>.5};
     for(const k in dirs){
       const h=st.h[k];
       if(dirs[k]){
-        if(!h){st.h[k]={n:now+380};navQ.push({dev:id,act:k});}           // first press, then repeat after 380 ms
+        if(!h){st.h[k]={n:now+380};navQ.push({dev:id,act:k});notePress(id,DIR_GLYPH[k]+'  '+ACT_LABEL[k]);}           // first press, then repeat after 380 ms
         else if(now>=h.n){h.n=now+90;navQ.push({dev:id,act:k});}        // then every 90 ms
       }else if(h)delete st.h[k];
     }
@@ -141,14 +148,14 @@ function getInput(dev){
 function norm(x,y){const m=Math.hypot(x,y);return m>1?{mx:x/m,my:y/m}:{mx:x,my:y};}
 function bindTouch(id,k){
   const e=document.getElementById(id);
-  const on=ev=>{touch[k]=1;ev.preventDefault();},off=ev=>{touch[k]=0;ev.preventDefault();};
+  const on=ev=>{touch[k]=1;notePress('touch',{l:'←  Left',r:'→  Right',u:'↑  Up',d:'↓  Down'}[k]);ev.preventDefault();},off=ev=>{touch[k]=0;ev.preventDefault();};
   e.addEventListener('pointerdown',on);e.addEventListener('pointerup',off);e.addEventListener('pointercancel',off);e.addEventListener('pointerleave',off);
 }
 bindTouch('tL','l');bindTouch('tR','r');bindTouch('tU','u');bindTouch('tD','d');
 /* virtual joystick (Settings > Display > Touch controls): drag inside #stick, vector = offset / 55 px, clamped to 1 */
 function bindStick(){
   const e=document.getElementById('stick'),kn=document.getElementById('knob');if(!e||!e.addEventListener)return;
-  const mv=ev=>{const r=e.getBoundingClientRect(),dx=ev.clientX-(r.left+r.width/2),dy=ev.clientY-(r.top+r.height/2),m=Math.hypot(dx,dy)||1,k=Math.min(1,m/55);
+  const mv=ev=>{if(!touch.sx&&!touch.sy)notePress('touch','Joystick');const r=e.getBoundingClientRect(),dx=ev.clientX-(r.left+r.width/2),dy=ev.clientY-(r.top+r.height/2),m=Math.hypot(dx,dy)||1,k=Math.min(1,m/55);
     touch.sx=dx/m*k;touch.sy=dy/m*k;if(kn&&kn.style){kn.style.transform='translate('+touch.sx*55+'px,'+touch.sy*55+'px)';}ev.preventDefault();};
   const off=ev=>{touch.sx=touch.sy=0;if(kn&&kn.style)kn.style.transform='translate(0,0)';ev.preventDefault();};
   e.addEventListener('pointerdown',mv);e.addEventListener('pointermove',ev=>{if(touch.sx||touch.sy||ev.buttons)mv(ev);});

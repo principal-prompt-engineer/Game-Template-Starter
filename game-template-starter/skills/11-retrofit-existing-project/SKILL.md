@@ -45,13 +45,13 @@ Skipping a unit usually breaks a later one silently; the test names below say wh
 | Split screen layouts and clamped cameras | `layoutPanes`, `splitDims`, `camTarget`, `updateCams`, `snapCams` | 04 | `cameras stay inside` |
 | Maps: kinds, scope, settable positions | `mapJobs`, `anchorRect`, `paneMapRect`, `sharedMapRect`, `drawMap`, `drawMark` | 05 | `shared map position` |
 | Player marks: shape + number badges everywhere (lobby, HUD, results, maps, above players) | `shapePath`, `drawBadge`, `identShape`, `identNum` | 01 | `player shapes draw` |
-| Names above players (saved name replaces P#; setting) | `tagText`, `nameOptions` | 01 | `names above players` |
+| Names above players (saved name replaces P#; setting) | `tagText`, `hudName`, `nameOptions`, `anyNamed` | 01 | `names above players` |
 | Levels, prm(), Adaptive | `prm`, `lvLabel`, `adaptiveStep` | 07 | `Adaptive` |
 | Game-mode hook contract | `curMode`, `lenOf`, `obstacles` | 08 | `every mode implements` |
-| One SETTINGS list for Display and Pause > Settings | `liveSettings`, `buildPanel` | 09 | `in-game settings` |
+| One SETTINGS list for Display and Pause > Settings | `liveSettings`, `liveRows`, `buildPanel`, `drawSettingsScreen` | 09 | `in-game settings` |
 | Pause menu, in-game settings view | `openPause`, `pauseNav`, `drawPause`, `drawPauseSettings`, `resume` | 09 | `Pause > Settings` |
 | Results, series of rounds, profiles | `finishRound`, `advanceRound`, `drawResults`, `getProf`, `addName` | 09 | `series of 3` |
-| F3 debug overlay | `drawDebug` | 07 | `F3 toggles` |
+| F3 debug overlay and last key per player | `drawDebug`, `drawKeyLog`, `keyLogLayout`, `notePress` | 07 | `last key per player` |
 | Seeded randomness | `rand`, `setSeed` | 10 | `setSeed` |
 | Build stamp, harness, shell tests | `buildLabel` | 10 | `build label` |
 
@@ -60,7 +60,8 @@ Skipping a unit usually breaks a later one silently; the test names below say wh
 - All pre-join help lines one colour (Keyboard N must use slot N's colour, controller `THEME.link`, note `THEME.dim`)
 - Help text typed inline instead of coming from `devHint(id)`; OK / Back hard-coded to pad buttons 0 / 1
 - No pad icons or per-tile control help; footer "Tab / Select = settings . N controllers" missing
-- Settings and Pause > Settings defined twice (they must share the `SETTINGS` list)
+- Settings and Pause > Settings defined twice (they must share the `SETTINGS` list and the `drawSettingsScreen` renderer, so the in-game menu looks like the lobby one)
+- Shape outlines thick or stroked after the fill (draw a thin outline first, like the text and arrows); no `None` option for Player marks
 - `Math.random` left in game code; game code reading mode data (`G.items`) instead of `marks()` / `obstacles()`
 - Colour-only player identity: no shape badges (left of P1 / P2 in the lobby, HUD, results, maps) and no tag above the character
 - Text details: `Keys (Arrows)` with a capital K, `+ New` (not `+ New name`), capitalised colour names (`P1  Red`), saved name above the player instead of P1

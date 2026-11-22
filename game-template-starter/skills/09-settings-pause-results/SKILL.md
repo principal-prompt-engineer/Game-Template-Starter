@@ -12,7 +12,7 @@ Reference: `SETTINGS`, `buildPanel`, `pauseNav`, `handleNav` in `src/js/50-lobby
 const SETTINGS=[
  ...
  {id:'debug',label:'Debug overlay (F3)',live:true,val:()=>onoff(CFG.debug),adj:d=>{CFG.debug=!CFG.debug;saveCfg();},
-  note:'Shows the leader, each player\'s progress, gap and help level. Useful for tuning Adaptive.'}];
+  note:'Diagnostics: shows the leader, each player\'s progress, gap and help level, and in every player\'s pane the last key or button they pressed (kept until their next press, in a corner that does not cover the maps or HUD). Useful for tuning Adaptive and for checking controls.'}];
 const liveSettings=()=>SETTINGS.filter(x=>x.live);
 ```
 Each entry `{id,label,live,val(),adj(d),note}` is drawn in **Settings > Display** (with its note) and, when `live:true`, in **Pause > Settings**. Rule: settings that can change during a round are `live` and live here; rules that need a fresh round (game, length, rounds, CPU players, mode options) are in **Settings > Game** only and are not offered in game. Adding a live setting = adding one object; a setting that is unsafe mid-round gets `live:false` (it then appears in the lobby screen only).
@@ -22,7 +22,7 @@ Each entry `{id,label,live,val(),adj(d),note}` is drawn in **Settings > Display*
 Controls has **Rebind** rows per keyboard (skill 02 section 3): a full-screen prompt asks for Left, Right, Up, Down, OK, Back in turn and shows refusals.
 
 ## 3. Pause and in-game settings
-Esc / Start / touch during count or play: `state='paused'`, `pauseView='menu'`. Menu: **Resume, Settings, Quit to lobby**; it says "Paused by Player 2 (Keyboard WASD)" or the reason ("Controller disconnected: ..."). **Settings** switches `pauseView` to `'settings'`: the live list in a panel over a light veil, so every change is visible behind it at once (switch the screen layout or move the shared map and watch). Up/Down move, Left/Right change, OK = next value, Back returns to the pause menu, a second Back resumes. The loop and Adaptive do not run while paused. Mouse/touch: every row has a hit rectangle.
+Esc / Start / touch during count or play: `state='paused'`, `pauseView='menu'`. Menu: **Resume, Settings, Quit to lobby**; it says "Paused by Player 2 (Keyboard WASD)" or the reason ("Controller disconnected: ..."). **Settings** switches `pauseView` to `'settings'`: the live list drawn by the **same renderer as the lobby settings** (`drawSettingsScreen`: SETTINGS title, "Paused by ..." line, a section line, the same grey-label / white-value rows with their notes, scroll hints, key hints), only with a slightly lighter veil so every change is visible behind it at once (switch the screen layout or move the shared map and watch). `liveRows()` builds the rows in the same format as `buildPanel`, so one renderer serves both. Up/Down move, Left/Right change, OK = next value, Back returns to the pause menu, a second Back resumes. The loop and Adaptive do not run while paused. Mouse/touch: every row has a hit rectangle.
 ```js
 function pauseNav(act){
   if(pauseView==='settings'){                       // in-game settings: the live subset of SETTINGS, changes apply at once

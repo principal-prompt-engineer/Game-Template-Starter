@@ -13,16 +13,17 @@ const SETTINGS=[
  {id:'mapPosPane',label:'Pane map position',live:true,val:()=>MAP_POS_NAMES[CFG.mapPosPane],adj:d=>{CFG.mapPosPane=cyc(MAP_POS,CFG.mapPosPane,d);saveCfg();},
   note:'Where each per-player map sits inside its pane. Automatic uses the best corner or edge for the map type.'},
  {id:'ident',label:'Player marks',live:true,val:()=>IDENT_NAMES[CFG.ident],adj:d=>{CFG.ident=cyc(IDENTS,CFG.ident,d);saveCfg();},
-  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), or both. Shown next to each name in the lobby and results, above the player, in the HUD and on the maps.'},
- {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names),adj:d=>{CFG.names=!CFG.names;saveCfg();},
-  note:'On: a player who picked a saved name (not Guest) shows that name above their character instead of P1, P2 ... Guests always show P1, P2 ... Off: always P1, P2 ...'},
+  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), both, or none (colour only; maps then use plain dots). Shown next to each name in the lobby, HUD and results, above the player and on the maps.'},
+ {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names)+(anyNamed()?'':'  (nobody has picked a name yet)'),adj:d=>{CFG.names=!CFG.names;saveCfg();},
+  note:'On: a player who picked a saved name (not Guest) shows that name above their character and in the HUD instead of P1, P2 ... Off: names are hidden in the game and players show P1, P2 ... Guests have no name, so they always show P1, P2 ... (results keep names).'},
  {id:'hud',label:'HUD size',live:true,val:()=>['Small','Medium','Large'][[.85,1,1.25].indexOf(CFG.hud)]||'Medium',adj:d=>{
     const v=[.85,1,1.25];let i=v.indexOf(CFG.hud);if(i<0)i=1;i=clamp(i+d,0,2);CFG.hud=v[i];saveCfg();}},
  {id:'sound',label:'Sound',live:true,val:()=>onoff(CFG.sound),adj:d=>{CFG.sound=!CFG.sound;saveCfg();}},
  {id:'touch',label:'Touch controls',live:true,val:()=>({buttons:'Buttons',stick:'Joystick'})[CFG.touchMode],adj:d=>{CFG.touchMode=cyc(TOUCH_MODES,CFG.touchMode,d);saveCfg();applyTouchMode();}},
  {id:'debug',label:'Debug overlay (F3)',live:true,val:()=>onoff(CFG.debug),adj:d=>{CFG.debug=!CFG.debug;saveCfg();},
-  note:'Shows the leader, each player\'s progress, gap and help level. Useful for tuning Adaptive.'}];
+  note:'Diagnostics: shows the leader, each player\'s progress, gap and help level, and in every player\'s pane the last key or button they pressed (kept until their next press, in a corner that does not cover the maps or HUD). Useful for tuning Adaptive and for checking controls.'}];
 const S=id=>SETTINGS.find(x=>x.id===id);
+const anyNamed=()=>slots.some(p=>p&&p.name)||players.some(c=>c.human&&c.profName);   // is there any saved name the setting could show?
 const liveSettings=()=>SETTINGS.filter(x=>x.live);
 /* round options: shown on the lobby (a player reaches them by moving up from their Name row) and in Settings > Game */
 const ROW={
@@ -61,7 +62,7 @@ function lobbyNav(p,act){
   const o=nameOptions();
   if(act==='up'){leaveNameRow(p);p.row=Math.max(-lobbyRows().length,p.row-1);return;}
   if(act==='down'){leaveNameRow(p);p.row=Math.min(2,p.row+1);return;}
-  if(p.row<0){                                   // shared race options: Track, Laps, CPU racers
+  if(p.row<0){                                   // shared round options (the rows from lobbyRows())
     const rows=lobbyRows(),r=rows[Math.max(0,p.row+rows.length)];
     if(act==='left'){r.adj(-1);optionsChanged();}
     else if(act==='right'||act==='ok'){r.adj(1);optionsChanged();}
@@ -178,6 +179,15 @@ const ps=pads();
     info('A demo of the game-template skills: lobby, per-player difficulty (with Adaptive), split screen layouts, maps, settings, pause and results. Swap the game in src/js/30-modes.js.',THEME.info,13);
     info('Limits: gamepads only appear after a first button press; browsers often cap at 4 pads.',THEME.dim,13);
   }
+  return rows;
+}
+/* rows of the in-game settings, in the same row format as buildPanel so the same screen renderer draws both */
+function liveRows(maxW){
+  const rows=[];
+  liveSettings().forEach(x=>{
+    rows.push({k:'t',t:x.label,v:x.val(),act:d=>x.adj(d||1),key:'set:'+x.id,adj:true});
+    if(x.note)for(const l of wrapLines(x.note,maxW,13))rows.push({k:'i',t:l,c:THEME.dim,sz:13});
+  });
   return rows;
 }
 function panelItems(){return buildPanel(set.cat,560).filter(r=>r.k==='t');}

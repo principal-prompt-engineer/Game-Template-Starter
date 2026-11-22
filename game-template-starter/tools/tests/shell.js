@@ -48,6 +48,8 @@ tap('Escape');assert(ev('state')==='paused'&&ev('pauseView')==='menu','Esc pause
 assert(/Paused by/.test(ev('pauseBy')),'pause says who: '+ev('pauseBy'));
 assert(ev('pauseItems()').indexOf('Settings')===1,'pause menu has a Settings entry');
 tap('ArrowDown');tap('Enter');assert(ev('pauseView')==='settings','Pause > Settings opens the in-game settings');
+h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);assert(T.includes('SETTINGS')&&T.includes('Display')&&T.includes('Player marks')&&T.some(t=>/Paused by/.test(t)),'in-game settings use the lobby settings layout: SETTINGS title, section line, same rows, who opened it');}
 const live=ev('liveSettings().map(s=>s.id)');
 for(const id of ['screen','map','scope','mapPos','mapPosPane','ident','names','hud','sound','touch','debug'])assert(live.includes(id),'in-game setting available: '+id);
 assert(!live.includes('game')&&!live.includes('cpu'),'round rules (game, CPU players) are not changeable in game');
@@ -110,12 +112,45 @@ assert(ev('layoutPanes().every(p=>{const r=paneMapRect("world",p);return r.x===p
 ev('CFG.mapPosPane="auto";CFG.mapPos="auto"');
 for(const k of ['world','vertical','horizontal']){ev('CFG.map="'+k+'"');step(3);}
 assert(ev('state')==='play','drawing every map kind did not break the round');
-for(const m of ['shape','num','both']){ev('CFG.ident="'+m+'"');step(2);}
+for(const m of ['shape','num','none','both']){ev('CFG.ident="'+m+'"');step(2);}
 assert(ev('[0,1,2,3,4,5,6,7].every(i=>{shapePath(10,10,6,i);return true})')&&ev('SHAPE_NAMES.join()')==='circle,square,triangle,diamond,star,hexagon,plus,pentagon','all 8 player shapes draw (circle, square, triangle, diamond, star, hexagon, plus, pentagon)');
-assert(ev('(()=>{CFG.ident="num";const a=identShape();CFG.ident="shape";const b=identNum();CFG.ident="both";return !a&&!b&&identShape()&&identNum()})()'),'Player marks setting: shape only / number only / both');
+assert(ev('(()=>{CFG.ident="num";const a=identShape();CFG.ident="shape";const b=identNum();CFG.ident="none";const c=identShape()||identNum();const n=identNone();CFG.ident="both";return !a&&!b&&!c&&n&&identShape()&&identNum()&&!identNone()})()'),'Player marks setting: both / shape only / number only / none');
+assert(ev('IDENTS.join()')==='both,shape,num,none'&&ev('IDENT_NAMES.none')==='None','Player marks can be set to None');
 
 // ---- debug overlay
 ev('CFG.debug=false');key('F3');step(2);assert(ev('CFG.debug')===true,'F3 toggles the debug overlay');step(3);key('F3','keyup');tap('F3');assert(ev('CFG.debug')===false,'F3 toggles it off again');
+
+// ---- diagnostics (F3): each player's last key / button in their own pane, kept until their next press, in a free spot
+ev('CFG.debug=true;CFG.screen="vertical";CFG.map="world";CFG.mapScope="pane";CFG.mapPos="auto";CFG.mapPosPane="auto"');
+for(const k of ['ArrowRight','KeyD','KeyL']){key(k);key(k,'keyup');}
+h.clearTexts();step(3);
+assert(ev('lastPress.kb0.label')==='→  Right'&&ev('lastPress.kb1.label')==='D  Right'&&ev('lastPress.kb2.label')==='L  Right','last key per player recorded (kb0 "→  Right", kb1 "D  Right", kb2 "L  Right")');
+{const T=h.texts().map(x=>x.t);assert(T.includes('P1  →  Right')&&T.includes('P2  D  Right')&&T.includes('P3  L  Right'),'each player\'s last key is drawn in their own pane');}
+sim(6);key('ArrowLeft');key('ArrowLeft','keyup');
+assert(ev('lastPress.kb0.label')==='←  Left'&&ev('lastPress.kb1.label')==='D  Right','a new press replaces only that player\'s entry; the others stay');
+h.clearTexts();sim(3);
+assert(h.texts().some(x=>x.t==='P2  D  Right'),'the last key stays on screen until the next press (3 s later it is still shown)');
+for(const kind of ['world','vertical','horizontal']){
+  for(const scope of ['pane','shared']){
+    for(const pos of ev('MAP_POS')){
+      ev('CFG.map='+JSON.stringify(kind)+';CFG.mapScope='+JSON.stringify(scope)+';CFG.mapPos='+JSON.stringify(pos)+';CFG.mapPosPane='+JSON.stringify(pos));step(2);
+      const bad=ev('(()=>{const panes=layoutPanes(),jobs=mapJobs(panes),av=jobs.map(j=>j.rect).concat(dbg.rect?[dbg.rect]:[]);let n=0;const seen=[];for(const L of keyLogLayout(panes)){const r=L.rect,p=L.pane;if(r.x<p.x||r.y<p.y||r.x+r.w>p.x+p.w||r.y+r.h>p.y+p.h)n++;for(const a of av.concat(seen))if(rectsHit(r,a))n++;seen.push(r);}return n;})()');
+      if(bad)assert(false,'key chips overlap a map, the debug panel or leave the pane ('+kind+', '+scope+', '+pos+')');
+    }
+  }
+}
+assert(true,'key chips never overlap the maps (all kinds, both scopes, nine positions) or the debug panel');
+ev('CFG.map="world";CFG.mapScope="pane";CFG.mapPos="auto";CFG.mapPosPane="auto"');
+ev('CFG.debug=false');h.clearTexts();step(3);
+assert(!h.texts().some(x=>/^P\d  .+/.test(x.t)&&/Right|Left/.test(x.t)),'with diagnostics off no key chips are drawn');
+ev('CFG.debug=true');
+// gamepad presses are recorded too
+{const pad=h.mkPad(0);h.setPads([pad]);pad.buttons[0].pressed=true;step(2);
+ assert(ev('lastPress["pad:Test Pad#0"].label')==='A  OK','gamepad A is recorded as "A  OK"');
+ pad.buttons[0].pressed=false;pad.axes[0]=1;step(2);
+ assert(ev('lastPress["pad:Test Pad#0"].label')==='→  Right','gamepad stick right is recorded as "→  Right"');
+ h.setPads([]);}
+ev('CFG.debug=false');
 
 // ---- Adaptive (pure step)
 const A=ev('(()=>{ADAPT.MODE="relative";const mk=(p,lv,h)=>({human:h,lv:lv,assist:0,finished:false,prog:p});const a=mk(1000,LV_ADAPTIVE,true),b=mk(400,LV_ADAPTIVE,true),c=mk(0,LV_NORMAL,true);const cs=[a,b,c];for(let i=0;i<600;i++)adaptiveStep(cs,1/60);return [a.assist,b.assist,c.assist];})()');
@@ -209,9 +244,17 @@ h.clearTexts();step(2);
  assert(T.includes('ANNA')&&!T.includes('P1'),'named player: the name is shown above the character instead of P1');
  assert(T.includes('P2'),'Guest keeps P2 above the character');}
 ev('CFG.names=false');h.clearTexts();step(2);
-{const T=h.texts().map(x=>x.t);assert(T.includes('P1')&&!T.includes('ANNA'),'setting "Player names above players" off: P1 again');}
+{const T=h.texts().map(x=>x.t);assert(T.includes('P1')&&!T.includes('ANNA'),'setting "Player names above players" off: P1 again above the player');
+ assert(!T.includes('P1 ANNA')&&T.includes('Player 1'),'names off: the HUD also drops the name (Player 1)');}
+ev('CFG.names=true');h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);assert(T.includes('P1 ANNA'),'names on: HUD shows P1 ANNA');}
+assert(ev('S("names").val()').indexOf('nobody')<0,'with a named player the setting shows plain On / Off');
+ev('slots[0].name="";players.forEach(c=>{c.profName=""})');assert(/nobody has picked a name/.test(ev('S("names").val()')),'the setting says so when nobody has a name (why nothing would change)');
+ev('slots[0].name="ANNA";players.forEach(c=>{if(c.human&&c.slot===0)c.profName="ANNA"});CFG.names=false');
 ev('CFG.names=true;CFG.ident="shape"');h.clearTexts();step(2);
 {const T=h.texts().map(x=>x.t);assert(T.includes('ANNA')&&!T.includes('P2'),'shape-only marks: Guests show only their shape, named players still show the name');}
+ev('CFG.ident="none"');h.clearTexts();step(2);
+{const T=h.texts().map(x=>x.t);assert(T.includes('ANNA')&&!T.includes('P2')&&!T.includes('P1'),'Player marks = None: only a saved name is shown above a player, never P# or a shape');}
 ev('CFG.ident="both"');ev('toLobby()');step(3);
 
 // ---- profiles

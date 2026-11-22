@@ -39,7 +39,7 @@ Per tick in `update`: set `c.prog = mode.progress(c)` for everyone **before anyo
 `lerp(Normal.param, Tiny.param, t)` for every parameter, so retuning those two rows retunes Adaptive. Blended stun under 0.2 s becomes the soft bump. Adaptive never eliminates anyone. Game-specific hazards (a chaser, a timer) scale by `(1 - t)`; spawn only while the factor is above 0.1 and never despawn.
 
 ## 6. Feedback and debugging
-HUD level line "Adaptive - 62%" in THEME.help with a cyan ring around the character that fades with help. **F3 debug overlay** (also Settings > Display and Pause > Settings): leader progress, `FULL_GAP`, mode, and per player level, progress, gap, speed, OUT/DONE; use it while tuning.
+HUD level line "Adaptive - 62%" in THEME.help with a cyan ring around the character that fades with help. **F3 debug overlay** (also Settings > Display and Pause > Settings): leader progress, `FULL_GAP`, mode, and per player level, progress, gap, speed, OUT/DONE; use it while tuning. The same diagnostics mode also shows **each player's last key / button press in their own pane** (see skill 02 section 8).
 
 ## 7. Tuning, and an honest caveat
 `FULL_GAP` smaller = tighter pack; `RATE` faster = twitchy, slower = gaps open first. **The constants (300, 1.5, 1200, divisor 600) were unit-tested but never tuned by play.** Before trusting them: playtest one strong player, one Adaptive, one child on Tiny, watch the F3 numbers, and adjust `FULL_GAP` to about one second of normal movement in *your* game.

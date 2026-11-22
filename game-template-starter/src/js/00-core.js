@@ -37,7 +37,7 @@ const WALK={max:230,acc:9,r:15};         // top speed px/s, acceleration (1/s), 
 const COLORS=['#e63946','#2a9df4','#ffd23f','#3ddc84','#ff8c42','#b862e8','#f2f2f2','#ff5fa2'];
 const COLOR_NAMES=['Red','Blue','Yellow','Green','Orange','Purple','White','Pink'];
 const SHAPE_NAMES=['circle','square','triangle','diamond','star','hexagon','plus','pentagon'];   // one shape per player colour (drawn by shapePath)
-const IDENTS=['both','shape','num'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only'};
+const IDENTS=['both','shape','num','none'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only',none:'None'};
 const CRASH_V=150, GRACE_START=2.5, FIRST_FIN_TIMEOUT=20;
 const NO_INPUT={mx:0,my:0};   // the shape of one player's input; change it here and in getInput() for a different game
 /* the look: dark warm backdrop, translucent black overlays, yellow titles, grey labels, white values, green = go */

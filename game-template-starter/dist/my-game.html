@@ -42,7 +42,7 @@ canvas{display:block;width:100vw;height:100vh}
 
 // Maintenance: do not edit these two lines by hand. tools/build.js (or build.ps1) writes the real build time
 // into the built file; here they stay as the 'unknown' placeholder.
-const BUILD_STAMP='2026-11-21 20:57:44'; // BUILD_STAMP
+const BUILD_STAMP='2026-11-22 06:29:45'; // BUILD_STAMP
 const BUILD_VERSION=null; // BUILD_VERSION
 function buildLabel(){return BUILD_STAMP==='unknown'?'Build unknown (v'+BUILD_VERSION+')':'Build '+BUILD_STAMP;}
 
@@ -65,7 +65,7 @@ const WALK={max:230,acc:9,r:15};         // top speed px/s, acceleration (1/s), 
 const COLORS=['#e63946','#2a9df4','#ffd23f','#3ddc84','#ff8c42','#b862e8','#f2f2f2','#ff5fa2'];
 const COLOR_NAMES=['Red','Blue','Yellow','Green','Orange','Purple','White','Pink'];
 const SHAPE_NAMES=['circle','square','triangle','diamond','star','hexagon','plus','pentagon'];   // one shape per player colour (drawn by shapePath)
-const IDENTS=['both','shape','num'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only'};
+const IDENTS=['both','shape','num','none'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only',none:'None'};
 const CRASH_V=150, GRACE_START=2.5, FIRST_FIN_TIMEOUT=20;
 const NO_INPUT={mx:0,my:0};   // the shape of one player's input; change it here and in getInput() for a different game
 /* the look: dark warm backdrop, translucent black overlays, yellow titles, grey labels, white values, green = go */
@@ -306,6 +306,12 @@ function captureKey(code){
   capture.msg='';capture.keys[BIND_STEPS[capture.step][0]]=code;capture.step++;
   if(capture.step>=BIND_STEPS.length){CFG.keys[sid]=capture.keys;saveCfg();rebuildKeymap();capture=null;}
 }
+/* DIAGNOSTICS: the last key / button each device pressed, kept until its next press (the F3 overlay shows it in that player's pane) */
+const lastPress={};
+const ARROW_GLYPH={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓'};
+const DIR_GLYPH={left:'←',right:'→',up:'↑',down:'↓'};
+const ACT_LABEL={left:'Left',right:'Right',up:'Up',down:'Down',ok:'OK',back:'Back',menu:'Menu',settings:'Settings',any:'Button'};
+function notePress(dev,label){lastPress[dev]={label,t:performance.now()};}
 function resetKeys(){CFG.keys={};saveCfg();rebuildKeymap();}
 const keys={}, navQ=[], padSt={};
 const touch={l:0,r:0,u:0,d:0,sx:0,sy:0};
@@ -351,7 +357,8 @@ addEventListener('keydown',e=>{
   if(e.code==='Tab'||e.code==='F3'||e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
   audioInit();
   if(e.repeat)return;
-  const m=KEYMAP[e.code];if(m)navQ.push({dev:m[0],act:m[1]});
+  const m=KEYMAP[e.code];
+  if(m){navQ.push({dev:m[0],act:m[1]});if(m[0]!=='kb')notePress(m[0],(ARROW_GLYPH[e.code]||keyName(e.code))+'  '+ACT_LABEL[m[1]]);}
 });
 addEventListener('keyup',e=>{keys[e.code]=false;});
 
@@ -362,17 +369,17 @@ function pollPads(){
     const bt=Array.from(p.buttons,b=>!!b.pressed);
     let any=false;for(let i=0;i<bt.length;i++)if(bt[i]&&!st.b[i])any=true;
     const edge=i=>bt[i]&&!st.b[i];
-    if(edge(padA(p)))navQ.push({dev:id,act:'ok'});
-    else if(edge(padB(p)))navQ.push({dev:id,act:'back'});
-    else if(edge(9))navQ.push({dev:id,act:'menu'});
-    else if(edge(8))navQ.push({dev:id,act:'settings'});
-    else if(any)navQ.push({dev:id,act:'any'});
+    if(edge(padA(p))){navQ.push({dev:id,act:'ok'});notePress(id,'A  OK');}
+    else if(edge(padB(p))){navQ.push({dev:id,act:'back'});notePress(id,'B  Back');}
+    else if(edge(9)){navQ.push({dev:id,act:'menu'});notePress(id,'Start  Menu');}
+    else if(edge(8)){navQ.push({dev:id,act:'settings'});notePress(id,'Select  Settings');}
+    else if(any){navQ.push({dev:id,act:'any'});notePress(id,'Button');}
     const ax=p.axes[0]||0,ay=p.axes[1]||0;
     const dirs={left:bt[14]||ax<-.5,right:bt[15]||ax>.5,up:bt[12]||ay<-.5,down:bt[13]||ay>.5};
     for(const k in dirs){
       const h=st.h[k];
       if(dirs[k]){
-        if(!h){st.h[k]={n:now+380};navQ.push({dev:id,act:k});}           // first press, then repeat after 380 ms
+        if(!h){st.h[k]={n:now+380};navQ.push({dev:id,act:k});notePress(id,DIR_GLYPH[k]+'  '+ACT_LABEL[k]);}           // first press, then repeat after 380 ms
         else if(now>=h.n){h.n=now+90;navQ.push({dev:id,act:k});}        // then every 90 ms
       }else if(h)delete st.h[k];
     }
@@ -399,14 +406,14 @@ function getInput(dev){
 function norm(x,y){const m=Math.hypot(x,y);return m>1?{mx:x/m,my:y/m}:{mx:x,my:y};}
 function bindTouch(id,k){
   const e=document.getElementById(id);
-  const on=ev=>{touch[k]=1;ev.preventDefault();},off=ev=>{touch[k]=0;ev.preventDefault();};
+  const on=ev=>{touch[k]=1;notePress('touch',{l:'←  Left',r:'→  Right',u:'↑  Up',d:'↓  Down'}[k]);ev.preventDefault();},off=ev=>{touch[k]=0;ev.preventDefault();};
   e.addEventListener('pointerdown',on);e.addEventListener('pointerup',off);e.addEventListener('pointercancel',off);e.addEventListener('pointerleave',off);
 }
 bindTouch('tL','l');bindTouch('tR','r');bindTouch('tU','u');bindTouch('tD','d');
 /* virtual joystick (Settings > Display > Touch controls): drag inside #stick, vector = offset / 55 px, clamped to 1 */
 function bindStick(){
   const e=document.getElementById('stick'),kn=document.getElementById('knob');if(!e||!e.addEventListener)return;
-  const mv=ev=>{const r=e.getBoundingClientRect(),dx=ev.clientX-(r.left+r.width/2),dy=ev.clientY-(r.top+r.height/2),m=Math.hypot(dx,dy)||1,k=Math.min(1,m/55);
+  const mv=ev=>{if(!touch.sx&&!touch.sy)notePress('touch','Joystick');const r=e.getBoundingClientRect(),dx=ev.clientX-(r.left+r.width/2),dy=ev.clientY-(r.top+r.height/2),m=Math.hypot(dx,dy)||1,k=Math.min(1,m/55);
     touch.sx=dx/m*k;touch.sy=dy/m*k;if(kn&&kn.style){kn.style.transform='translate('+touch.sx*55+'px,'+touch.sy*55+'px)';}ev.preventDefault();};
   const off=ev=>{touch.sx=touch.sy=0;if(kn&&kn.style)kn.style.transform='translate(0,0)';ev.preventDefault();};
   e.addEventListener('pointerdown',mv);e.addEventListener('pointermove',ev=>{if(touch.sx||touch.sy||ev.buttons)mv(ev);});
@@ -448,16 +455,17 @@ const SETTINGS=[
  {id:'mapPosPane',label:'Pane map position',live:true,val:()=>MAP_POS_NAMES[CFG.mapPosPane],adj:d=>{CFG.mapPosPane=cyc(MAP_POS,CFG.mapPosPane,d);saveCfg();},
   note:'Where each per-player map sits inside its pane. Automatic uses the best corner or edge for the map type.'},
  {id:'ident',label:'Player marks',live:true,val:()=>IDENT_NAMES[CFG.ident],adj:d=>{CFG.ident=cyc(IDENTS,CFG.ident,d);saveCfg();},
-  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), or both. Shown next to each name in the lobby and results, above the player, in the HUD and on the maps.'},
- {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names),adj:d=>{CFG.names=!CFG.names;saveCfg();},
-  note:'On: a player who picked a saved name (not Guest) shows that name above their character instead of P1, P2 ... Guests always show P1, P2 ... Off: always P1, P2 ...'},
+  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), both, or none (colour only; maps then use plain dots). Shown next to each name in the lobby, HUD and results, above the player and on the maps.'},
+ {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names)+(anyNamed()?'':'  (nobody has picked a name yet)'),adj:d=>{CFG.names=!CFG.names;saveCfg();},
+  note:'On: a player who picked a saved name (not Guest) shows that name above their character and in the HUD instead of P1, P2 ... Off: names are hidden in the game and players show P1, P2 ... Guests have no name, so they always show P1, P2 ... (results keep names).'},
  {id:'hud',label:'HUD size',live:true,val:()=>['Small','Medium','Large'][[.85,1,1.25].indexOf(CFG.hud)]||'Medium',adj:d=>{
     const v=[.85,1,1.25];let i=v.indexOf(CFG.hud);if(i<0)i=1;i=clamp(i+d,0,2);CFG.hud=v[i];saveCfg();}},
  {id:'sound',label:'Sound',live:true,val:()=>onoff(CFG.sound),adj:d=>{CFG.sound=!CFG.sound;saveCfg();}},
  {id:'touch',label:'Touch controls',live:true,val:()=>({buttons:'Buttons',stick:'Joystick'})[CFG.touchMode],adj:d=>{CFG.touchMode=cyc(TOUCH_MODES,CFG.touchMode,d);saveCfg();applyTouchMode();}},
  {id:'debug',label:'Debug overlay (F3)',live:true,val:()=>onoff(CFG.debug),adj:d=>{CFG.debug=!CFG.debug;saveCfg();},
-  note:'Shows the leader, each player\'s progress, gap and help level. Useful for tuning Adaptive.'}];
+  note:'Diagnostics: shows the leader, each player\'s progress, gap and help level, and in every player\'s pane the last key or button they pressed (kept until their next press, in a corner that does not cover the maps or HUD). Useful for tuning Adaptive and for checking controls.'}];
 const S=id=>SETTINGS.find(x=>x.id===id);
+const anyNamed=()=>slots.some(p=>p&&p.name)||players.some(c=>c.human&&c.profName);   // is there any saved name the setting could show?
 const liveSettings=()=>SETTINGS.filter(x=>x.live);
 /* round options: shown on the lobby (a player reaches them by moving up from their Name row) and in Settings > Game */
 const ROW={
@@ -496,7 +504,7 @@ function lobbyNav(p,act){
   const o=nameOptions();
   if(act==='up'){leaveNameRow(p);p.row=Math.max(-lobbyRows().length,p.row-1);return;}
   if(act==='down'){leaveNameRow(p);p.row=Math.min(2,p.row+1);return;}
-  if(p.row<0){                                   // shared race options: Track, Laps, CPU racers
+  if(p.row<0){                                   // shared round options (the rows from lobbyRows())
     const rows=lobbyRows(),r=rows[Math.max(0,p.row+rows.length)];
     if(act==='left'){r.adj(-1);optionsChanged();}
     else if(act==='right'||act==='ok'){r.adj(1);optionsChanged();}
@@ -613,6 +621,15 @@ const ps=pads();
     info('A demo of the game-template skills: lobby, per-player difficulty (with Adaptive), split screen layouts, maps, settings, pause and results. Swap the game in src/js/30-modes.js.',THEME.info,13);
     info('Limits: gamepads only appear after a first button press; browsers often cap at 4 pads.',THEME.dim,13);
   }
+  return rows;
+}
+/* rows of the in-game settings, in the same row format as buildPanel so the same screen renderer draws both */
+function liveRows(maxW){
+  const rows=[];
+  liveSettings().forEach(x=>{
+    rows.push({k:'t',t:x.label,v:x.val(),act:d=>x.adj(d||1),key:'set:'+x.id,adj:true});
+    if(x.note)for(const l of wrapLines(x.note,maxW,13))rows.push({k:'i',t:l,c:THEME.dim,sz:13});
+  });
   return rows;
 }
 function panelItems(){return buildPanel(set.cat,560).filter(r=>r.k==='t');}
@@ -991,7 +1008,7 @@ function rrect(x,y,w,h,r,fill,stroke,lw){
   if(fill){ctx.fillStyle=fill;ctx.fill();}
   if(stroke){ctx.lineWidth=lw||2;ctx.strokeStyle=stroke;ctx.stroke();}
 }
-/* PLAYER MARKS: every player has a colour AND a shape (SHAPE_NAMES, by colour index) and a number (P1, P2 ...). CFG.ident picks both / shape only / number only.
+/* PLAYER MARKS: every player has a colour AND a shape (SHAPE_NAMES, by colour index) and a number (P1, P2 ...). CFG.ident picks both / shape only / number only / none.
    The same badge is used in the lobby (left of "P1  Red"), HUD, results, maps and above the character. */
 function shapePath(x,y,r,i){
   ctx.beginPath();
@@ -1007,12 +1024,15 @@ function shapePath(x,y,r,i){
     default:poly(5,-Math.PI/2,r*1.15);                                 // pentagon
   }
 }
-const identShape=()=>CFG.ident!=='num', identNum=()=>CFG.ident!=='shape';
-function drawBadge(x,y,r,c,opt){   // c = anything with {color, ci}; opt.map = thin outline for small map markers
-  ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=opt&&opt.map?1.5:3;
-  shapePath(x,y,r,identShape()?c.ci:0);ctx.fill();ctx.stroke();
+const identShape=()=>CFG.ident==='both'||CFG.ident==='shape', identNum=()=>CFG.ident==='both'||CFG.ident==='num', identNone=()=>CFG.ident==='none';
+function drawBadge(x,y,r,c,opt){   // c = anything with {color, ci}; opt.map = thinner outline for small map markers
+  shapePath(x,y,r,identShape()?c.ci:0);
+  ctx.lineJoin='round';ctx.lineWidth=opt&&opt.map?2:Math.max(3,r*.32);ctx.strokeStyle='rgba(0,0,0,.75)';ctx.stroke();   // outline first, then the fill on top: the same thin outline as the text and the arrows
+  ctx.fillStyle=c.color;ctx.fill();
 }
 /* what is written above a player in the world: their saved name (if set and CFG.names is on), otherwise P1, P2 ... (when numbers are shown) */
+/* HUD name: 'P1 ANNA' for a named player, 'Player 1' for a Guest or when names are switched off (CFG.names) */
+function hudName(c){return !c.human?c.label:((CFG.names&&c.profName)?c.tag+' '+c.profName:'Player '+(c.slot+1));}
 function tagText(c){return (CFG.names&&c.profName)?c.profName:(identNum()?c.tag:'');}
 
 let paneZoom=1;   // camera zoom of the pane being drawn: tags above players are enlarged when zoomed out so they stay readable
@@ -1056,8 +1076,9 @@ function drawWorldPane(p){
 function playerLines(c,st,x,y,hs){
   const pl=st.indexOf(c)+1;
   ctx.fillStyle=c.color;ctx.fillRect(x,y-18*hs,6,44*hs);
-  const bw=14*hs;drawBadge(x+14+bw*.6,y-6*hs,bw*.5,c);                      // badge left of the name
-  txt(c.label,x+14+bw*1.5,y,18*hs,THEME.text);
+  const bw=14*hs,none=identNone();
+  if(!none)drawBadge(x+14+bw*.6,y-6*hs,bw*.5,c);                           // badge left of the name
+  txt(hudName(c),x+14+(none?0:bw*1.5),y,18*hs,THEME.text);
   txt(lvLabel(c),x+14,y+22*hs,14*hs,c.lv===LV_ADAPTIVE&&c.assist>.02?THEME.help:THEME.info);
   txt(`${ordinal(pl)} / ${players.length}   ${curMode().status(c)}`,x+14,y+42*hs,15*hs,THEME.text);
 }
@@ -1065,7 +1086,7 @@ function drawPaneHUD(p,st){
   const hs=CFG.hud*(p.w<500?.85:1),m=curMode();
   ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();ctx.translate(p.x,p.y);
   if(p.focus)playerLines(p.focus,st,12,30*hs,hs);
-  else p.list.forEach((c,i)=>playerLines(c,st,12,30*hs+i*54*hs,hs));
+  else p.list.forEach((c,i)=>playerLines(c,st,12,30*hs+i*66*hs,hs));
   if(state!=='lobby'){
     txt(m.top(),p.w/2,26*hs,16*hs,'#ddd','center');
     if(firstFinT!==null&&state==='play')txt('Results in '+Math.max(0,Math.ceil(FIRST_FIN_TIMEOUT-(roundT-firstFinT)))+'s',p.w/2,48*hs,15*hs,THEME.title,'center');
@@ -1093,6 +1114,7 @@ function drawFrameWorld(){
     else{const n=Math.ceil(cdT-.6);txt(n>0?String(n):'GO!',VW/2,VH/2+30,120,n>0?THEME.text:THEME.go,'center');}
   }else if(state==='play'&&roundT<.9)txt('GO!',VW/2,VH/2+30,120,THEME.go,'center');
   drawDebug();
+  drawKeyLog(panes);
   return panes;
 }
 
@@ -1124,8 +1146,9 @@ function drawPlayer(p,cx,y0,colW,bh,sz,rh){
   ctx.fillStyle=col;ctx.fillRect(cx-colW*.42,y0,colW*.84,3);
   const head='P'+(p.slot+1)+'  '+COLOR_NAMES[p.slot];
   ctx.font='bold 18px system-ui,sans-serif';const hw=ctx.measureText(head).width;
-  drawBadge(cx-hw/2-16,y0+20,10,{color:col,ci:p.slot});                  // shape badge to the left of "P1  Red"
-  txt(head,cx+10,y0+26,18,col,'center');
+  if(identNone())txt(head,cx,y0+26,18,col,'center');
+  else{drawBadge(cx-hw/2-16,y0+20,10,{color:col,ci:p.slot});             // shape badge to the left of "P1  Red"
+    txt(head,cx+10,y0+26,18,col,'center');}
   txt(devHint(p.dev),cx,y0+44,12,THEME.dim,'center',false);
   if(p.wheel){drawWheel(p,cx-colW/2,y0+48,colW,bh-48);return;}
   const newName=p.nameSel===nameOptions().length-1;
@@ -1188,7 +1211,7 @@ function drawLobby(){
   txt(APP_TITLE,cx,y,Math.min(64,VW/10,compact?44:64),THEME.title,'center');y+=compact?26:42;
   txt(APP_TAGLINE,cx,y,compact?15:18,'#ddd','center');y+=compact?30:46;
   if(!j.length){drawPreJoin(cx,y,compact);drawLobbyFooter(cx,j);return;}   // nothing but the join help until a button is pressed
-  // shared race options, exactly like the first menu
+  // shared round options, exactly like the first menu
   const dense=lobbyRows().length>6,sz=compact?(dense?16:18):(dense?20:22),rh=compact?(dense?24:28):(dense?28:34);   // more rows = tighter rows
   const LR=lobbyRows();
   LR.forEach((r,i)=>{
@@ -1251,50 +1274,57 @@ function drawLobbyFooter(cx,j){
     hits.push({x:cx-90,y:VH-64,w:180,h:44,fn:()=>startRound()});
   }
 }
-function drawSettings(){
-  hits.length=0;
-  if(capture){drawCapture();return;}
-  ctx.fillStyle='rgba(0,0,0,.74)';ctx.fillRect(0,0,VW,VH);
-  const cx=VW/2,compact=VH<640;
+/* ONE renderer for the lobby settings and the in-game (pause) settings, so both look identical:
+   o = {veil, sub, cats[], cat, focus('cat'|'panel'), st{cur,scroll}, rows(maxW), confirm, pick(itemIdx,row), pickCat(i), hint} */
+function drawSettingsScreen(o){
+  ctx.fillStyle='rgba(0,0,0,'+o.veil+')';ctx.fillRect(0,0,VW,VH);
+  const cx=VW/2,compact=VH<640,st=o.st;
   let y=Math.max(compact?34:44,VH*(compact?.08:.11));
   txt('SETTINGS',cx,y,Math.min(compact?40:56,VW/10),THEME.title,'center');y+=compact?22:28;
-  txt('Opened by '+set.by,cx,y,14,THEME.link,'center',false);y+=compact?26:34;
+  txt(o.sub,cx,y,14,THEME.link,'center',false);y+=compact?26:34;
   // sections as one centred line
   let tsz=VW<640?13:17,gap=VW<640?12:28,ws,total;
   for(;;){ctx.font='bold '+tsz+'px system-ui,sans-serif';
-    ws=SET_CATS.map(n=>ctx.measureText(n).width);total=ws.reduce((a,b)=>a+b,0)+gap*(SET_CATS.length-1);
+    ws=o.cats.map(n=>ctx.measureText(n).width);total=ws.reduce((a,b)=>a+b,0)+gap*(o.cats.length-1);
     if(total<=VW-16||tsz<=9)break;tsz--;gap=Math.max(8,gap-1);}
   let tx=cx-total/2;
-  SET_CATS.forEach((n,i)=>{
-    const on=i===set.cat,col=on?(set.focus==='cat'?THEME.title:'#fff'):'#8b97a8';
+  o.cats.forEach((n,i)=>{
+    const on=i===o.cat,col=on?(o.focus==='cat'?THEME.title:'#fff'):'#8b97a8';
     txt(n,tx,y,tsz,col,'left',on);
     if(on){ctx.fillStyle=col;ctx.fillRect(tx,y+6,ws[i],3);}
-    const ii=i;hits.push({x:tx-6,y:y-tsz-4,w:ws[i]+12,h:tsz+16,fn:()=>{set.cat=ii;set.focus='cat';set.cur=0;set.scroll=0;set.confirm=null;}});
+    const ii=i;hits.push({x:tx-6,y:y-tsz-4,w:ws[i]+12,h:tsz+16,fn:()=>o.pickCat(ii)});
     tx+=ws[i]+gap;
   });
   y+=compact?22:30;
   // rows: the same grey-label / white-value look as the first menu
   const bottom=VH-(compact?46:58),rowH=compact?27:32,vis=Math.max(3,Math.floor((bottom-y)/rowH)),sz=compact?17:20;
-  const mw=Math.min(VW-40,720),rows=buildPanel(set.cat,mw);
+  const mw=Math.min(VW-40,720),rows=o.rows(mw);
   const itemIdx=[];rows.forEach((r,i)=>{if(r.k==='t')itemIdx.push(i);});
-  if(set.cur>=itemIdx.length)set.cur=Math.max(0,itemIdx.length-1);
-  const cr=itemIdx[set.cur];
-  if(cr!==undefined){if(cr<set.scroll)set.scroll=cr;if(cr>=set.scroll+vis)set.scroll=cr-vis+1;}
-  set.scroll=clamp(set.scroll,0,Math.max(0,rows.length-vis));
-  for(let i=set.scroll;i<Math.min(rows.length,set.scroll+vis);i++){
-    const r=rows[i],ry=y+(i-set.scroll)*rowH+rowH*.7;
+  if(st.cur>=itemIdx.length)st.cur=Math.max(0,itemIdx.length-1);
+  const cr=itemIdx[st.cur];
+  if(cr!==undefined){if(cr<st.scroll)st.scroll=cr;if(cr>=st.scroll+vis)st.scroll=cr-vis+1;}
+  st.scroll=clamp(st.scroll,0,Math.max(0,rows.length-vis));
+  for(let i=st.scroll;i<Math.min(rows.length,st.scroll+vis);i++){
+    const r=rows[i],ry=y+(i-st.scroll)*rowH+rowH*.7;
     if(r.k==='i'){txt(r.t,cx,ry,r.sz,r.c,'center',false);continue;}
-    const sel=set.focus==='panel'&&itemIdx[set.cur]===i,warn=set.confirm===r.key;
+    const sel=o.focus==='panel'&&itemIdx[st.cur]===i,warn=o.confirm===r.key;
     menuRow(cx,ry,r.t,r.v,{sz,sel,adj:r.adj,col:warn?'#ff8a8a':(!r.adj&&!sel?THEME.link:undefined)});
     const ii=itemIdx.indexOf(i);
-    hits.push({x:cx-mw/2,y:ry-sz,w:mw,h:rowH,fn:()=>{set.focus='panel';set.cur=ii;r.act(r.adj?1:0);}});
+    hits.push({x:cx-mw/2,y:ry-sz,w:mw,h:rowH,fn:()=>o.pick(ii,r)});
   }
-  if(set.scroll>0)txt('▲ more',VW-16,y+10,13,THEME.hint,'right',false);
-  if(set.scroll+vis<rows.length)txt('▼ more',VW-16,bottom+4,13,THEME.hint,'right',false);
+  if(st.scroll>0)txt('▲ more',VW-16,y+10,13,THEME.hint,'right',false);
+  if(st.scroll+vis<rows.length)txt('▼ more',VW-16,bottom+4,13,THEME.hint,'right',false);
   drawPadIcons();
-  const hint=set.focus==='cat'?'Left/Right choose a section · Down or OK opens it · BACK or Start closes':'Up/Down move · Left/Right adjust · OK select · BACK to sections · Start closes';
-  const hl=wrapLines(hint,VW-40,14);
+  const hl=wrapLines(o.hint,VW-40,14);
   hl.forEach((l,i)=>txt(l,cx,VH-12-(hl.length-1-i)*18,14,THEME.hint,'center',false));
+}
+function drawSettings(){
+  hits.length=0;
+  if(capture){drawCapture();return;}
+  drawSettingsScreen({veil:.74,sub:'Opened by '+set.by,cats:SET_CATS,cat:set.cat,focus:set.focus,st:set,rows:mw=>buildPanel(set.cat,mw),confirm:set.confirm,
+    pickCat:i=>{set.cat=i;set.focus='cat';set.cur=0;set.scroll=0;set.confirm=null;},
+    pick:(ii,r)=>{set.focus='panel';set.cur=ii;r.act(r.adj?1:0);},
+    hint:set.focus==='cat'?'Left/Right choose a section · Down or OK opens it · BACK or Start closes':'Up/Down move · Left/Right adjust · OK select · BACK to sections · Start closes'});
 }
 function drawPause(){
   hits.length=0;
@@ -1312,25 +1342,13 @@ function drawPause(){
   });
   txt('Up/Down · OK select · BACK resumes',cx,y+10,15,THEME.hint,'center',false);
 }
-/* Pause > Settings: only the live subset of SETTINGS. The world stays visible and updates at once behind a light veil. */
+/* Pause > Settings: the live subset of SETTINGS drawn by the SAME renderer as the lobby settings (title, "opened by" line, section line, rows with notes).
+   The veil is a little lighter so the world behind (maps, layout, shared map position) is still visible while you change things. */
+const pauseSt={get cur(){return pauseSetCur;},set cur(v){pauseSetCur=v;},get scroll(){return pauseSetScroll;},set scroll(v){pauseSetScroll=v;}};
 function drawPauseSettings(){
-  ctx.fillStyle='rgba(0,0,0,.28)';ctx.fillRect(0,0,VW,VH);
-  const cx=VW/2,compact=VH<640,items=liveSettings(),rowH=compact?26:32,sz=compact?16:20,top=compact?64:84;
-  const vis=Math.max(3,Math.min(items.length,Math.floor((VH-top-70)/rowH)));
-  if(pauseSetCur<pauseSetScroll)pauseSetScroll=pauseSetCur;
-  if(pauseSetCur>=pauseSetScroll+vis)pauseSetScroll=pauseSetCur-vis+1;
-  const pw=Math.min(VW-20,640),px=cx-pw/2,py=compact?8:14,ph=top-py+vis*rowH+46;
-  rrect(px,py,pw,ph,14,'rgba(0,0,0,.72)');
-  txt('SETTINGS',cx,py+(compact?30:40),compact?28:36,THEME.title,'center');
-  items.slice(pauseSetScroll,pauseSetScroll+vis).forEach((it,k)=>{
-    const i=pauseSetScroll+k,y=top+k*rowH+rowH*.7;
-    menuRow(cx,y,it.label,it.val(),{sz,sel:i===pauseSetCur,adj:true});
-    const ii=i;hits.push({x:px,y:y-sz,w:pw,h:rowH,fn:()=>{pauseSetCur=ii;it.adj(1);}});
-  });
-  if(pauseSetScroll>0)txt('▲ more',px+pw-12,top-6,13,THEME.hint,'right',false);
-  if(pauseSetScroll+vis<items.length)txt('▼ more',px+pw-12,top+vis*rowH+10,13,THEME.hint,'right',false);
-  txt('Up/Down move · Left/Right change · BACK returns to pause',cx,py+ph-14,14,THEME.hint,'center',false);
-  hits.push({x:px,y:py,w:pw,h:30,fn:()=>{pauseView='menu';}});
+  drawSettingsScreen({veil:.68,sub:pauseBy||pauseMsg,cats:['Display'],cat:0,focus:'panel',st:pauseSt,rows:liveRows,confirm:null,
+    pickCat:()=>{},pick:(ii,r)=>{pauseSetCur=ii;r.act(1);},
+    hint:'Up/Down move · Left/Right change · OK next value · BACK returns to pause'});
 }
 /* F3: leader, and per player progress / gap / help, the numbers Adaptive works from */
 function drawDebug(){
@@ -1339,8 +1357,47 @@ function drawDebug(){
   for(const c of players){const gap=Math.max(0,dbg.lead-c.prog);lines.push(c.label.slice(0,10)+'  '+lvLabel(c)+'  prog '+Math.round(c.prog)+'  gap '+Math.round(gap)+'  v '+Math.round(Math.hypot(c.vx,c.vy))+(c.out?'  OUT':'')+(c.finished?'  DONE':''));}
   ctx.font=hs+'px monospace';let w=0;for(const l of lines)w=Math.max(w,ctx.measureText(l).width);
   const x=8,y=VH-lines.length*lh-(IS_TOUCH?140:10);
+  dbg.rect={x:x-4,y:y-14,w:w+12,h:lines.length*lh+8};
   rrect(x-4,y-14,w+12,lines.length*lh+8,6,'rgba(0,0,0,.7)');
   lines.forEach((l,i)=>{ctx.font=hs+'px monospace';ctx.textAlign='left';ctx.fillStyle=i?'#d6f5d6':THEME.title;ctx.fillText(l,x,y+i*lh);});
+}
+/* Diagnostics (F3): each human's last key / button press, shown in THEIR pane until their next press.
+   The chip goes to the first free spot of the pane (bottom-right, bottom-left, bottom-centre, top-centre under the timer) that does not overlap
+   the pane's map, the shared map, the debug text panel, the touch controls, or the HUD, so it never covers the play area's controls. */
+const rectsHit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+function keyLogLayout(panes){
+  const out=[],jobs=mapJobs(panes),avoid=[];
+  if(dbg.rect)avoid.push(dbg.rect);
+  for(const j of jobs)avoid.push(j.rect);
+  ctx.font='bold 13px system-ui,sans-serif';
+  for(const p of panes){
+    const hs=p.list.filter(c=>c.human);if(!hs.length)continue;
+    const rows=hs.map(c=>{const lp=lastPress[c.dev];return {c,text:lp?lp.label:'—',t:lp?lp.t:0};});
+    const w=Math.min(p.w-20,Math.max.apply(null,rows.map(r=>ctx.measureText('P1  '+r.text).width))+46),rh=24,h=rows.length*(rh+3)-3,m=8;
+    const low=p.y+p.h-h-m-(IS_TOUCH?130:0),above=dbg.rect?Math.min(low,dbg.rect.y-h-6):low,mid=p.y+(p.h-h)/2,top=p.y+54;
+    const xs=[p.x+p.w-w-m,p.x+m,p.x+(p.w-w)/2];
+    const ys=[low,above,mid,top,p.y+p.h*.7-h/2];                      // preference order: bottom, just above the debug panel, middle, under the timer
+    const spots=[];for(const y of ys)for(const x of xs)spots.push({x,y});
+    const taken=out.map(o=>o.rect);
+    const fits=sp=>{const r={x:sp.x,y:sp.y,w,h};return r.x>=p.x&&r.x+r.w<=p.x+p.w&&r.y>=p.y&&r.y+r.h<=p.y+p.h&&avoid.concat(taken).every(a=>!rectsHit(r,a));};
+    const pick=spots.find(fits)||spots[0];
+    out.push({pane:p,rows,rect:{x:pick.x,y:pick.y,w,h},rh});
+  }
+  return out;
+}
+function drawKeyLog(panes){
+  if(!CFG.debug||state==='lobby')return;
+  const now=performance.now();
+  for(const L of keyLogLayout(panes)){
+    ctx.save();ctx.beginPath();ctx.rect(L.pane.x,L.pane.y,L.pane.w,L.pane.h);ctx.clip();
+    L.rows.forEach((r,i)=>{
+      const x=L.rect.x,y=L.rect.y+i*(L.rh+3),fresh=r.t&&now-r.t<350;
+      rrect(x,y,L.rect.w,L.rh,8,fresh?'rgba(255,255,255,.32)':'rgba(0,0,0,.62)',fresh?'#fff':'rgba(255,255,255,.25)',1.5);
+      drawBadge(x+13,y+L.rh/2,7,r.c);
+      ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle=r.t?THEME.text:THEME.hint;ctx.fillText('P'+(r.c.slot+1)+'  '+r.text,x+26,y+L.rh/2+4.5);
+    });
+    ctx.restore();
+  }
 }
 function drawResults(){
   hits.length=0;
@@ -1356,8 +1413,8 @@ function drawResults(){
   results.overall.forEach((c,i)=>{
     const y=y0+36+i*rowH;
     ctx.fillStyle=c.color;ctx.fillRect(lx,y-rowH*.62,6,rowH*.8);
-    drawBadge(lx+20,y-rowH*.22,rowH*.27,c);
-    txt((i+1)+'.  '+c.label,lx+44,y,rowH*.62,'#fff');
+    if(!identNone())drawBadge(lx+20,y-rowH*.22,rowH*.27,c);
+    txt((i+1)+'.  '+c.label,lx+(identNone()?14:44),y,rowH*.62,'#fff');
     txt(curMode().resultText(c),lx+colW,y,rowH*.6,c.finished||c.score?'#fff':THEME.hint,'right');
   });
   if(results.classes.length){
@@ -1366,8 +1423,8 @@ function drawResults(){
     for(const cl of results.classes){
       txt(LEVELS[cl.lv].name,rx,y,rowH*.62,THEME.title,null,false);y+=rowH*.9;
       cl.list.forEach((c,i)=>{
-        drawBadge(rx+16,y-rowH*.2,rowH*.26,c);
-        txt((i+1)+'. '+c.label,rx+34,y,rowH*.58,'#fff',null,false);
+        if(!identNone())drawBadge(rx+16,y-rowH*.2,rowH*.26,c);
+        txt((i+1)+'. '+c.label,rx+(identNone()?14:34),y,rowH*.58,'#fff',null,false);
         txt(curMode().resultText(c),rx+colW,y,rowH*.56,c.finished?'#fff':THEME.hint,'right',false);
         y+=rowH*.85;
       });
