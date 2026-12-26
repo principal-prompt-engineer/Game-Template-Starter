@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>My Game</title>
+<style>
+html,body{margin:0;height:100%;background:#111;overflow:hidden;font-family:system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100vw;height:100vh}
+#touch{display:none;visibility:hidden}
+.tb{position:fixed;bottom:18px;width:84px;height:84px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:30px;display:flex;align-items:center;justify-content:center;touch-action:none}
+#stick{position:fixed;left:24px;bottom:24px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.4);touch-action:none;display:none}
+#knob{position:absolute;left:45px;top:45px;width:60px;height:60px;border-radius:50%;background:rgba(255,255,255,.35);pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="touch">
+  <div class="tb" id="tL" style="left:16px;bottom:56px">◀</div>
+  <div class="tb" id="tR" style="left:116px;bottom:56px">▶</div>
+  <div class="tb" id="tU" style="right:16px;bottom:116px">▲</div>
+  <div class="tb" id="tD" style="right:16px;bottom:16px">▼</div>
+  <div id="stick"><div id="knob"></div></div>
+</div>
+<script>
+/* no art embedded */
+</script>
+<script>
+/* =====================================================================
+   MY GAME: started from the game-template shell (skills 01-10).
+   The game is the placeholder in 30-modes.js. Everything else is the reusable shell:
+     CFG        saved settings (game, length, screen layout, map type/scope, CPU count, sound, HUD size)
+     THEME      palette + fonts (the look and feel, see skill 01)
+     LEVELS     per-player difficulty table incl. Adaptive (skill 07)
+     MODES      game-mode plug-ins: the ONLY place game rules live (skill 08)
+     devices    keyboards (4 schemes), gamepads, touch -> nav events {dev,act}
+     slots[8]   lobby players (fixed slots; slot index = colour)
+     players[]     players in a round (humans carry dev/slot/lv, CPUs have lv = -1)
+     getInput() THE input seam: NO_INPUT-shaped object {mx,my} for a device id
+     SETTINGS   live (in-game) settings: one definition feeds Settings > Display AND the pause-menu settings
+   ===================================================================== */
+
+// Maintenance: do not edit these two lines by hand. tools/build.js (or build.ps1) writes the real build time
+// into the built file; here they stay as the 'unknown' placeholder.
+const BUILD_STAMP='2026-12-27 00:56:57'; // BUILD_STAMP
+const BUILD_VERSION=null; // BUILD_VERSION
+function buildLabel(){return BUILD_STAMP==='unknown'?'Build unknown (v'+BUILD_VERSION+')':'Build '+BUILD_STAMP;}
+
+const APP_ID='myGame', APP_TITLE='MY GAME', APP_TAGLINE='Your tagline here';
+const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+let VW=0,VH=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);VW=innerWidth;VH=innerHeight;cv.width=VW*DPR;cv.height=VH*DPR;}
+addEventListener('resize',resize);resize();
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+/* seeded random: ALL gameplay randomness goes through rand() so a round can be replayed (add ?seed=123 to the URL, or call setSeed in tests) */
+let _rs=1;
+function setSeed(n){_rs=(Math.floor(Math.abs(n))%2147483646)+1;}
+function rand(){_rs=(_rs*16807)%2147483647;return (_rs-1)/2147483646;}
+setSeed((typeof location!=='undefined'&&/[?&]seed=(\d+)/.exec(location.search||''))?+/[?&]seed=(\d+)/.exec(location.search)[1]:Date.now());
+const lerp=(a,b,t)=>a+(b-a)*t;
+const IS_TOUCH='ontouchstart' in window;
+const WW=2600, WH=1700;                  // world size
+const MAX_SLOTS=8, MAX_PLAYERS=8;        // one per colour; CPU players fill what is left
+const WALK={max:230,acc:9,r:15};         // top speed px/s, acceleration (1/s), body radius
+const COLORS=['#e63946','#2a9df4','#ffd23f','#3ddc84','#ff8c42','#b862e8','#f2f2f2','#ff5fa2'];
+const COLOR_NAMES=['Red','Blue','Yellow','Green','Orange','Purple','White','Pink'];
+const SHAPE_NAMES=['circle','square','triangle','diamond','star','hexagon','plus','pentagon'];   // one shape per player colour (drawn by shapePath)
+const IDENTS=['both','shape','num','none'], IDENT_NAMES={both:'Shape + number',shape:'Shape only',num:'Number only',none:'None'};
+const CRASH_V=150, GRACE_START=2.5, FIRST_FIN_TIMEOUT=20;
+const NO_INPUT={mx:0,my:0};   // the shape of one player's input; change it here and in getInput() for a different game
+/* the look: dark warm backdrop, translucent black overlays, yellow titles, grey labels, white values, green = go */
+const THEME={bg:'#120d0a',title:'#ffd23f',text:'#fff',label:'#aaa',dim:'#9aa7b8',hint:'#999',info:'#cfd8e3',link:'#cfe8ff',go:'#3ddc84',bad:'#ff6b6b',help:'#8fe3ff',
+  floor:['#9a6a3c','#8a5a30'],frame:'#5b3a1e'};
+
+/* ---------- storage ---------- */
+const LS_PROF=APP_ID+'.profiles', LS_CFG=APP_ID+'.cfg';
+function lsGet(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+
+/* ---------- configuration ---------- */
+const SCREENS=['shared','vertical','horizontal','grid'], MAPS=['world','vertical','horizontal','off'], SCOPES=['pane','shared'];
+const MAP_POS=['auto','top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'];
+const MAP_POS_NAMES={auto:'Automatic','top-left':'Top left',top:'Top',  'top-right':'Top right',left:'Left',center:'Centre',right:'Right','bottom-left':'Bottom left',bottom:'Bottom','bottom-right':'Bottom right'};
+const SERIES=[1,3,5], TOUCH_MODES=['buttons','stick'];
+const SCREEN_NAMES={shared:'One shared screen',vertical:'Vertical split (side by side)',horizontal:'Horizontal split (stacked)',grid:'Grid split'};
+const MAP_NAMES={world:'Overview map',vertical:'Vertical position bar',horizontal:'Horizontal position bar',off:'No map'};
+const SCOPE_NAMES={pane:'One per player pane',shared:'One shared map'};
+const CFG=Object.assign({mode:0,len:{},opt:{},series:1,ai:2,screen:'vertical',map:'world',mapScope:'pane',mapPos:'auto',mapPosPane:'auto',ident:'both',names:true,touchMode:'buttons',keys:{},debug:false,padLayout:'auto',dropIn:true,see:1,sound:true,hud:1},lsGet(LS_CFG,{}));
+if(SCREENS.indexOf(CFG.screen)<0)CFG.screen='vertical';
+if(MAPS.indexOf(CFG.map)<0)CFG.map='world';
+if(SCOPES.indexOf(CFG.mapScope)<0)CFG.mapScope='pane';
+if(['auto','xbox','nintendo'].indexOf(CFG.padLayout)<0)CFG.padLayout='auto';
+if(!CFG.len||typeof CFG.len!=='object')CFG.len={};
+if(!CFG.opt||typeof CFG.opt!=='object')CFG.opt={};
+if(!CFG.keys||typeof CFG.keys!=='object')CFG.keys={};
+if(MAP_POS.indexOf(CFG.mapPos)<0)CFG.mapPos='auto';
+if(MAP_POS.indexOf(CFG.mapPosPane)<0)CFG.mapPosPane='auto';
+if(SERIES.indexOf(CFG.series)<0)CFG.series=1;
+if(TOUCH_MODES.indexOf(CFG.touchMode)<0)CFG.touchMode='buttons';
+if(IDENTS.indexOf(CFG.ident)<0)CFG.ident='both';
+CFG.names=CFG.names!==false;CFG.debug=!!CFG.debug;
+function saveCfg(){lsSet(LS_CFG,CFG);}
+const isMuted=()=>!CFG.sound;
+/* ---------- difficulty levels (skill 06 + 07) ---------- */
+/* as = assist strength 0..1 (pull towards the target, slide round rocks), cu = catch-up speed cap,
+   stun = crash stun (s), reach = pickup radius multiplier */
+const LEVELS=[
+ {name:'Tiny',as:1,cu:.7,stun:0,reach:1.8,desc:'Lots of steering help, a speed boost when you are behind, big pickup reach, soft bumps, and you never stop.'},
+ {name:'Easy',as:.5,cu:.3,stun:.5,reach:1.4,desc:'Some steering help, a small boost when behind, and a short stun after a hard bump.'},
+ {name:'Normal',as:0,cu:0,stun:1.2,reach:1,desc:'No help. A hard bump stops you for a moment.'},
+ {name:'Pro',as:0,cu:0,stun:1.8,reach:1,desc:'No help and a longer stun after a hard bump.'},
+ {name:'Adaptive',as:0,cu:0,stun:1.2,reach:1,desc:'Help adjusts as you play: lots when you trail the leader, none when you lead, so the group stays close. Never dies from bumps.'}];
+const LV_TINY=0, LV_NORMAL=2, LV_ADAPTIVE=4, LV_SHOW=[3,2,4,1,0];   // LV_SHOW = results order: strongest class first
+const ADAPT={FULL_GAP:300,RATE:1.5,MODE:'relative',SPAN_CAP:1200};   // FULL_GAP in progress units (about 1 s of top speed); MODE 'relative' | 'absolute'; SPAN_CAP stops one stuck player from diluting everyone else's help
+const NOP={as:0,cu:0,stun:-1,reach:1};
+function prm(c){
+  if(c.lv===LV_ADAPTIVE){   // always lerp(Normal, Tiny, t) so retuning those two rows retunes Adaptive
+    const t=c.assist,N=LEVELS[LV_NORMAL],T=LEVELS[LV_TINY],stun=lerp(N.stun,T.stun,t);
+    return {as:lerp(N.as,T.as,t),cu:lerp(N.cu,T.cu,t),stun:stun<.2?0:stun,reach:lerp(N.reach,T.reach,t)};
+  }
+  if(c.lv>=0)return LEVELS[c.lv];
+  return NOP;
+}
+function lvLabel(c){return c.lv===LV_ADAPTIVE?'Adaptive - '+Math.round(c.assist*100)+'%':(c.lv>=0?LEVELS[c.lv].name:'CPU');}
+/* One tick of Adaptive. `players` already carry c.prog (progress in distance-like units) taken from a snapshot
+   before anyone moved. Group = human Adaptive players still playing; the lead may be anyone. */
+function adaptiveStep(players,dt){
+  const live=players.filter(c=>!c.out);          // eliminated players are neither the lead nor in the group
+  let lead=-1e9;for(const c of live)lead=Math.max(lead,c.prog);
+  const grp=live.filter(c=>c.human&&c.lv===LV_ADAPTIVE&&!c.finished);
+  let span=ADAPT.FULL_GAP;
+  if(ADAPT.MODE==='relative')for(const c of grp)span=Math.max(span,Math.min(ADAPT.SPAN_CAP,lead-c.prog));
+  for(const c of grp){
+    const target=clamp((lead-c.prog)/span,0,1);
+    c.assist+=(target-c.assist)*Math.min(1,dt*ADAPT.RATE);
+  }
+  return lead;
+}
+
+/* ---------- profiles (saved names, skill 09) ---------- */
+let profiles=lsGet(LS_PROF,{order:[],by:{}});
+if(!profiles||!Array.isArray(profiles.order)||!profiles.by)profiles={order:[],by:{}};
+function saveProfiles(){lsSet(LS_PROF,profiles);}
+function blankProfile(){return {v:1,rounds:0,fin:0,pts:0,overall:0,wins:{},best:{}};}
+function getProf(n){   // missing fields read as 0 so old saves keep working when levels or modes are added
+  let p=profiles.by[n];if(!p)p=profiles.by[n]=blankProfile();
+  p.wins=p.wins||{};for(const l of LEVELS)p.wins[l.name]=p.wins[l.name]||0;
+  p.best=p.best||{};['rounds','fin','pts','overall'].forEach(k=>{p[k]=p[k]||0;});p.v=1;return p;
+}
+profiles.order.forEach(getProf);
+function addName(n){
+  n=String(n).trim().toUpperCase().slice(0,8);if(!n)return '';
+  getProf(n);profiles.order=[n].concat(profiles.order.filter(x=>x!==n));saveProfiles();return n;
+}
+function deleteName(n){
+  delete profiles.by[n];profiles.order=profiles.order.filter(x=>x!==n);saveProfiles();
+  for(const p of slots)if(p&&p.name===n){p.name='';p.nameSel=0;}
+}
+function deleteAllNames(){profiles={order:[],by:{}};saveProfiles();for(const p of slots)if(p){p.name='';p.nameSel=0;}}
+const nameOptions=()=>['Guest'].concat(profiles.order,['+ New']);
+/* ---------- world: arena floor, rocks, shared round state G ---------- */
+let world=null, wctx=null, seed=1;
+const G={t:0,len:0,items:[],rocks:[],zones:[],route:[],legLen:[],cum:[],total:0};
+function rnd(s){let a=s;return()=>{a=(a*16807)%2147483647;return(a-1)/2147483646;};}
+const curMode=()=>MODES[CFG.mode]||MODES[0];
+function lenOf(m){const i=clamp(CFG.len[m.id]!=null?CFG.len[m.id]:m.lenDef,0,m.lens.length-1);return m.lens[i];}
+const obstacles=()=>G.rocks;   // what blocks movement (circles {x,y,r}); the shell and the maps only ever ask for this
+function pickSpot(R,margin){   // a free spot: clear of rocks and of the mode's keep-clear zones
+  for(let k=0;k<60;k++){
+    const x=margin+R()*(WW-2*margin),y=margin+R()*(WH-2*margin);
+    if(G.rocks.every(r=>Math.hypot(r.x-x,r.y-y)>r.r+30)&&G.zones.every(z=>z.hard!==true||Math.hypot(z.x-x,z.y-y)>z.r))return {x,y};
+  }
+  return {x:WW/2,y:WH/2};
+}
+function buildWorld(fresh){
+  if(fresh||!seed)seed=1+Math.floor(rand()*2e9);
+  const R=rnd(seed),m=curMode();
+  G.items=[];G.rocks=[];G.zones=[];G.route=[];G.legLen=[];G.cum=[];G.total=0;G.t=0;G.len=lenOf(m).v;
+  m.plan(R);                                   // mode decides spawn area / route: rocks keep clear of it
+  for(let i=0;i<18;i++)for(let k=0;k<40;k++){
+    const r=24+R()*24,x=r+70+R()*(WW-2*r-140),y=r+70+R()*(WH-2*r-140);
+    if(G.zones.some(z=>Math.hypot(z.x-x,z.y-y)<z.r+r+20))continue;
+    if(G.rocks.some(o=>Math.hypot(o.x-x,o.y-y)<o.r+r+70))continue;
+    G.rocks.push({x,y,r});break;
+  }
+  m.fill(R);
+  paintWorld();
+}
+function paintWorld(){
+  if(!world){world=document.createElement('canvas');world.width=WW;world.height=WH;wctx=world.getContext('2d');}
+  const R=rnd(seed+7),c=wctx;
+  c.fillStyle=THEME.floor[0];c.fillRect(0,0,WW,WH);
+  for(let y=0,i=0;y<WH;y+=170,i++){c.fillStyle=THEME.floor[i%2];c.fillRect(0,y,WW,170);c.fillStyle='rgba(0,0,0,.28)';c.fillRect(0,y,WW,3);}
+  c.lineCap='round';
+  for(let i=0;i<900;i++){c.strokeStyle=R()<.5?'rgba(0,0,0,.07)':'rgba(255,255,255,.05)';c.lineWidth=1+R()*2;const x=R()*WW,y=R()*WH;c.beginPath();c.moveTo(x,y);c.lineTo(x+30+R()*90,y+(R()-.5)*6);c.stroke();}
+  c.strokeStyle=THEME.frame;c.lineWidth=44;c.strokeRect(0,0,WW,WH);      // table edge
+  c.strokeStyle='rgba(0,0,0,.35)';c.lineWidth=4;c.strokeRect(22,22,WW-44,WH-44);
+  for(const r of G.rocks){
+    c.fillStyle='rgba(0,0,0,.35)';c.beginPath();c.ellipse(r.x+6,r.y+9,r.r*1.05,r.r*.9,0,0,7);c.fill();
+    c.fillStyle='#7b7f88';c.beginPath();c.arc(r.x,r.y,r.r,0,7);c.fill();
+    c.fillStyle='#9aa0aa';c.beginPath();c.arc(r.x-r.r*.2,r.y-r.r*.25,r.r*.62,0,7);c.fill();
+    c.strokeStyle='rgba(0,0,0,.5)';c.lineWidth=2;c.beginPath();c.arc(r.x,r.y,r.r,0,7);c.stroke();
+  }
+}
+/* ---------- game modes: plug-ins (skill 08). The shell never knows the rules, it only calls these hooks ----------
+   THIS FILE IS THE GAME. Replace "Starter" (touch the dot, most points wins) with your rules; keep every hook (use a no-op, never leave one out):
+   plan(R)        runs first: fill G.zones (keep-clear circles) and any route
+   fill(R)        then place pickups
+   spawn(k,n)     start position of player k of n
+   start()        round begins (countdown over)
+   tick(dt)       advance the round clock
+   touch(c,P)     after a player moved: pickups, goals, scoring. P = that player's difficulty params (P.reach)
+   over(humans)   true when the round should end (plus a 1.2 s delay)
+   aiTarget(c)    where a CPU player (and the assist) should head, or null
+   progress(c)    DISTANCE-LIKE units: used by Adaptive and by the position-bar maps
+   maxProgress()  full scale of the position bars;  barEnd() label at the far end of the bars ('★' or a number)
+   status/top/banner  HUD text;  rank/resultText/bestOf  results;  drawItems  world art
+   marks()        [{x,y,col,r}] shown on the overview map (the shell never reads G.items / G.route itself)
+   options()      optional rows [{label,val(),adj(d),lobby}] for this mode's own settings (lobby:true = also on the lobby)
+   summary()      optional extra result lines (team totals ...)
+   Elimination: a mode may set c.out=true; the shell then skips that player (no movement, no help, not the lead). */
+const SCORE_UNIT=100;   // one point counts as this many "distance" units for Adaptive and the position bars
+function opt(m,k,d){const o=CFG.opt[m.id];return o&&o[k]!=null?o[k]:d;}
+function setOpt(m,k,v){(CFG.opt[m.id]=CFG.opt[m.id]||{})[k]=v;saveCfg();}
+function rankByScore(list){return list.slice().sort((a,b)=>b.score-a.score||a.lastT-b.lastT);}
+const MODES=[
+ {id:'starter',name:'Starter: touch the dot',desc:'Placeholder game. Touch the dot to score; the most points when time runs out wins. Replace this mode.',
+  lens:[{n:'30 seconds',v:30},{n:'60 seconds',v:60}],lenDef:0,
+  plan(R){G.zones=[{x:WW/2,y:WH/2,r:240}];},
+  fill(R){const p=pickSpot(R,80);G.items=[{x:p.x,y:p.y,v:1,r:14}];},
+  spawn(k,n){const a=k/n*Math.PI*2-Math.PI/2;return {x:WW/2+Math.cos(a)*150,y:WH/2+Math.sin(a)*150};},
+  start(){G.t=0;},
+  tick(dt){G.t+=dt;},
+  over(){return G.t>=G.len;},
+  touch(c,P){
+    const it=G.items[0];
+    if(Math.hypot(it.x-c.x,it.y-c.y)<WALK.r+it.r*P.reach){c.score+=1;c.lastT=G.t;if(c.human)beep(660,.08);const p=pickSpot(rand,80);it.x=p.x;it.y=p.y;}
+  },
+  aiTarget(c){return G.items[0];},
+  progress(c){return c.score*SCORE_UNIT;},
+  maxProgress(){let m=6*SCORE_UNIT;for(const c of players)m=Math.max(m,c.prog*1.1);return m;},
+  barEnd(){return String(Math.round(this.maxProgress()/SCORE_UNIT));},
+  status(c){return c.score+(c.score===1?' pt':' pts');},
+  top(){return Math.max(0,Math.ceil(G.len-G.t))+' s';},
+  banner(c){return null;},
+  rank:rankByScore,
+  resultText(c){return c.score+(c.score===1?' pt':' pts');},
+  bestOf(c){return c.score;}, bestHigh:true,
+  options(){return [];},
+  summary(){return [];},
+  marks(){return G.items.map(it=>({x:it.x,y:it.y,col:'#ffd23f',r:2.6}));},
+  drawItems(x){
+    for(const it of G.items){
+      x.fillStyle='#ffd23f';x.strokeStyle='#000';x.lineWidth=3;x.beginPath();x.arc(it.x,it.y,it.r,0,7);x.fill();x.stroke();
+    }
+  }}
+];
+CFG.mode=clamp(CFG.mode|0,0,MODES.length-1);
+/* ---------- audio: lazy start on the first key press, short square-wave beeps ---------- */
+let AC=null;
+function audioInit(){
+  if(AC)return;
+  try{AC=new(window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;}
+}
+function beep(f,d){
+  if(!AC||isMuted())return;d=d||.15;
+  const o=AC.createOscillator(),g=AC.createGain();o.type='square';o.frequency.value=f;
+  g.gain.setValueAtTime(.07,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+  o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+d);
+}
+
+/* ---------- device layer ---------- */
+const SCHEMES=[
+ {id:'kb0',n:'Arrows',l:'ArrowLeft',r:'ArrowRight',u:'ArrowUp',d:'ArrowDown',ok:'Enter',bk:'Backspace',okn:'Enter',bkn:'Backspace'},
+ {id:'kb1',n:'WASD',l:'KeyA',r:'KeyD',u:'KeyW',d:'KeyS',ok:'Space',bk:'KeyQ',okn:'Space',bkn:'Q'},
+ {id:'kb2',n:'IJKL',l:'KeyJ',r:'KeyL',u:'KeyI',d:'KeyK',ok:'KeyO',bk:'KeyU',okn:'O',bkn:'U'},
+ {id:'kb3',n:'TFGH',l:'KeyF',r:'KeyH',u:'KeyT',d:'KeyG',ok:'KeyY',bk:'KeyR',okn:'Y',bkn:'R'}];
+/* key names for hints; rebinding (Settings > Controls) overrides a scheme through CFG.keys[schemeId] */
+const KEY_ARROWS={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down'};
+const keyName=c=>KEY_ARROWS[c]||String(c).replace(/^Key|^Digit/,'');
+const DEFAULT_KEYS=SCHEMES.map(s=>({l:s.l,r:s.r,u:s.u,d:s.d,ok:s.ok,bk:s.bk}));
+const RESERVED_KEYS=['Escape','Tab','F3','BracketLeft','BracketRight'];
+const KEYMAP={};
+function rebuildKeymap(){
+  for(const k in KEYMAP)delete KEYMAP[k];
+  SCHEMES.forEach((s,i)=>{
+    Object.assign(s,DEFAULT_KEYS[i],CFG.keys[s.id]||{});
+    s.okn=keyName(s.ok);s.bkn=keyName(s.bk);
+    s.hint='Keys ('+(CFG.keys[s.id]?[s.l,s.u,s.d,s.r].map(keyName).join(' '):s.n)+'), OK ('+s.okn+'), Back ('+s.bkn+')';
+    KEYMAP[s.l]=[s.id,'left'];KEYMAP[s.r]=[s.id,'right'];KEYMAP[s.u]=[s.id,'up'];KEYMAP[s.d]=[s.id,'down'];KEYMAP[s.ok]=[s.id,'ok'];KEYMAP[s.bk]=[s.id,'back'];
+  });
+  KEYMAP.Escape=['kb','esc'];KEYMAP.Tab=['kb','settings'];KEYMAP.F3=['kb','debug'];KEYMAP.BracketLeft=['kb','viewPrev'];KEYMAP.BracketRight=['kb','viewNext'];
+}
+rebuildKeymap();
+/* rebinding: Settings > Controls starts a capture; the next six key presses become Left, Right, Up, Down, OK, Back */
+const BIND_STEPS=[['l','Left'],['r','Right'],['u','Up'],['d','Down'],['ok','OK'],['bk','Back']];
+let capture=null;
+function startRebind(sid){capture={sid,step:0,keys:{},msg:''};}
+function captureKey(code){
+  if(code==='Escape'){capture=null;return;}
+  const sid=capture.sid;
+  const used=new Set(RESERVED_KEYS);
+  SCHEMES.forEach(s=>{if(s.id!==sid)[s.l,s.r,s.u,s.d,s.ok,s.bk].forEach(k=>used.add(k));});
+  Object.values(capture.keys).forEach(k=>used.add(k));
+  if(used.has(code)){capture.msg=keyName(code)+' is already used. Press another key.';return;}
+  capture.msg='';capture.keys[BIND_STEPS[capture.step][0]]=code;capture.step++;
+  if(capture.step>=BIND_STEPS.length){CFG.keys[sid]=capture.keys;saveCfg();rebuildKeymap();capture=null;}
+}
+/* DIAGNOSTICS: the last key / button each device pressed, kept until its next press (the F3 overlay shows it in that player's pane) */
+const lastPress={};
+const ARROW_GLYPH={ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓'};
+const DIR_GLYPH={left:'←',right:'→',up:'↑',down:'↓'};
+const ACT_LABEL={left:'Left',right:'Right',up:'Up',down:'Down',ok:'OK',back:'Back',menu:'Menu',settings:'Settings',any:'Button'};
+function notePress(dev,label){lastPress[dev]={label,t:performance.now()};}
+function resetKeys(){CFG.keys={};saveCfg();rebuildKeymap();}
+const keys={}, navQ=[], padSt={};
+const touch={l:0,r:0,u:0,d:0,sx:0,sy:0};
+
+const padId=p=>'pad:'+p.id+'#'+p.index;
+function pads(){
+  let a=[];try{a=navigator.getGamepads?navigator.getGamepads():[];}catch(e){}
+  const out=[];for(const p of a)if(p&&p.connected!==false)out.push(p);return out;
+}
+function findPad(id){for(const p of pads())if(padId(p)===id)return p;return null;}
+function devLabel(id){
+  if(id==='kb')return 'Keyboard';
+  if(id==='touch')return 'Touch';
+  if(id==='mouse')return 'Mouse';
+  if(id.startsWith('kb')){const s=SCHEMES.find(x=>x.id===id);return 'Keyboard ('+(s?s.n:id)+')';}
+  const m=/#(\d+)$/.exec(id);return 'Controller '+((m?+m[1]:0)+1);
+}
+function devHint(id){   // what the buttons are called on this device, shown in the lobby
+  const s=SCHEMES.find(x=>x.id===id);
+  if(s)return s.hint;
+  if(id==='touch')return 'Touch';
+  if(id==='pad')return 'OK (A), Back (B)';                 // generic controller line before any pad has joined
+  if(id.startsWith('pad:'))return devLabel(id)+': '+devHint('pad');
+  return devLabel(id);
+}
+/* A = OK, B = Back as printed on the pad. The standard mapping puts index 0 at the bottom, which is A on Xbox pads but B on Nintendo pads. */
+function padSwap(p){
+  const m=CFG.padLayout;if(m==='nintendo')return true;if(m==='xbox')return false;
+  return /057e|nintendo|switch|joy-?con|pro controller/i.test(p.id||'');
+}
+const padA=p=>padSwap(p)?1:0, padB=p=>padSwap(p)?0:1;
+function devAlive(id){return id.startsWith('pad:')?!!findPad(id):true;}
+function slotOf(dev){return slots.find(s=>s&&s.dev===dev)||null;}
+function whoIs(dev){
+  const p=slotOf(dev);
+  if(p)return (p.name||('Player '+(p.slot+1)))+' ('+devLabel(dev)+')';
+  return devLabel(dev);
+}
+
+addEventListener('keydown',e=>{
+  if(capture){e.preventDefault();if(!e.repeat)captureKey(e.code);return;}
+  keys[e.code]=true;
+  if(e.code==='Tab'||e.code==='F3'||e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
+  audioInit();
+  if(e.repeat)return;
+  const m=KEYMAP[e.code];
+  if(m){navQ.push({dev:m[0],act:m[1]});if(m[0]!=='kb')notePress(m[0],(ARROW_GLYPH[e.code]||keyName(e.code))+'  '+ACT_LABEL[m[1]]);}
+});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+
+function pollPads(){
+  const now=performance.now();
+  for(const p of pads()){
+    const id=padId(p);let st=padSt[id];if(!st)st=padSt[id]={b:[],h:{}};
+    const bt=Array.from(p.buttons,b=>!!b.pressed);
+    let any=false;for(let i=0;i<bt.length;i++)if(bt[i]&&!st.b[i])any=true;
+    const edge=i=>bt[i]&&!st.b[i];
+    if(edge(padA(p))){navQ.push({dev:id,act:'ok'});notePress(id,'A  OK');}
+    else if(edge(padB(p))){navQ.push({dev:id,act:'back'});notePress(id,'B  Back');}
+    else if(edge(9)){navQ.push({dev:id,act:'menu'});notePress(id,'Start  Menu');}
+    else if(edge(8)){navQ.push({dev:id,act:'settings'});notePress(id,'Select  Settings');}
+    else if(edge(4)){navQ.push({dev:id,act:'viewPrev'});notePress(id,'L');}
+    else if(edge(5)){navQ.push({dev:id,act:'viewNext'});notePress(id,'R');}
+    else if(any){navQ.push({dev:id,act:'any'});notePress(id,'Button');}
+    const ax=p.axes[0]||0,ay=p.axes[1]||0;
+    const dirs={left:bt[14]||ax<-.5,right:bt[15]||ax>.5,up:bt[12]||ay<-.5,down:bt[13]||ay>.5};
+    for(const k in dirs){
+      const h=st.h[k];
+      if(dirs[k]){
+        if(!h){st.h[k]={n:now+380};navQ.push({dev:id,act:k});notePress(id,DIR_GLYPH[k]+'  '+ACT_LABEL[k]);}           // first press, then repeat after 380 ms
+        else if(now>=h.n){h.n=now+90;navQ.push({dev:id,act:k});}        // then every 90 ms
+      }else if(h)delete st.h[k];
+    }
+    st.b=bt;
+  }
+}
+
+/* THE input seam: every control source (keyboard, pad, touch, later network or AI) returns the same shape:
+   {mx,my} = move direction, each -1..1. Add fields (e.g. act) here and nowhere else. */
+function getInput(dev){
+  const s=SCHEMES.find(x=>x.id===dev);
+  if(s)return norm((keys[s.r]?1:0)-(keys[s.l]?1:0),(keys[s.d]?1:0)-(keys[s.u]?1:0));
+  if(dev==='touch')return CFG.touchMode==='stick'?norm(touch.sx,touch.sy):norm(touch.r-touch.l,touch.d-touch.u);
+  const p=findPad(dev);
+  if(!p)return NO_INPUT;
+  let x=p.axes[0]||0,y=p.axes[1]||0;
+  if(Math.hypot(x,y)<.18){x=0;y=0;}
+  if(p.buttons[14]&&p.buttons[14].pressed)x=-1;
+  if(p.buttons[15]&&p.buttons[15].pressed)x=1;
+  if(p.buttons[12]&&p.buttons[12].pressed)y=-1;
+  if(p.buttons[13]&&p.buttons[13].pressed)y=1;
+  return norm(x,y);
+}
+function norm(x,y){const m=Math.hypot(x,y);return m>1?{mx:x/m,my:y/m}:{mx:x,my:y};}
+function bindTouch(id,k){
+  const e=document.getElementById(id);
+  const on=ev=>{touch[k]=1;notePress('touch',{l:'←  Left',r:'→  Right',u:'↑  Up',d:'↓  Down'}[k]);ev.preventDefault();},off=ev=>{touch[k]=0;ev.preventDefault();};
+  e.addEventListener('pointerdown',on);e.addEventListener('pointerup',off);e.addEventListener('pointercancel',off);e.addEventListener('pointerleave',off);
+}
+bindTouch('tL','l');bindTouch('tR','r');bindTouch('tU','u');bindTouch('tD','d');
+/* virtual joystick (Settings > Display > Touch controls): drag inside #stick, vector = offset / 55 px, clamped to 1 */
+function bindStick(){
+  const e=document.getElementById('stick'),kn=document.getElementById('knob');if(!e||!e.addEventListener)return;
+  const mv=ev=>{if(!touch.sx&&!touch.sy)notePress('touch','Joystick');const r=e.getBoundingClientRect(),dx=ev.clientX-(r.left+r.width/2),dy=ev.clientY-(r.top+r.height/2),m=Math.hypot(dx,dy)||1,k=Math.min(1,m/55);
+    touch.sx=dx/m*k;touch.sy=dy/m*k;if(kn&&kn.style){kn.style.transform='translate('+touch.sx*55+'px,'+touch.sy*55+'px)';}ev.preventDefault();};
+  const off=ev=>{touch.sx=touch.sy=0;if(kn&&kn.style)kn.style.transform='translate(0,0)';ev.preventDefault();};
+  e.addEventListener('pointerdown',mv);e.addEventListener('pointermove',ev=>{if(touch.sx||touch.sy||ev.buttons)mv(ev);});
+  e.addEventListener('pointerup',off);e.addEventListener('pointercancel',off);
+}
+function applyTouchMode(){
+  const stick=CFG.touchMode==='stick';
+  for(const id of ['tL','tR','tU','tD']){const e=document.getElementById(id);if(e&&e.style)e.style.display=stick?'none':'flex';}
+  const st=document.getElementById('stick');if(st&&st.style)st.style.display=stick?'block':'none';
+  touch.l=touch.r=touch.u=touch.d=touch.sx=touch.sy=0;
+}
+bindStick();applyTouchMode();
+if(IS_TOUCH)document.getElementById('touch').style.display='block';
+
+
+/* ---------- game state ---------- */
+let state='lobby',players=[],cdT=0,roundT=0,doneT=0,acc=0,last=0,graceT=0,holdMsg='',firstFinT=null,results=null,roundSaved=false;
+let pausePrev='play',pauseBy='',pauseCur=0,pauseMsg='',pauseView='menu',pauseSetCur=0,pauseSetScroll=0;
+const series={n:1,round:1,totals:{}};   // several rounds in a row with running totals (lobby row 'Rounds')
+const dbg={lead:0};                       // read by the F3 debug overlay
+const slots=new Array(MAX_SLOTS).fill(null);
+const cam={x:WW/2,y:WH/2,s:.5};
+const set={open:false,cat:0,focus:'cat',cur:0,scroll:0,by:'',confirm:null,confirmT:0};
+const hits=[];
+const LETTERS='ABCDEFGHIJKLMNOPQRSTUVWXYZ✓'.split('');
+let lobbyMsg='',lobbyMsgT=0;
+/* One labelled block per controller, from what the browser's Gamepad API reports. Generic for any controller type. */
+function padDetails(p,kv){
+  const std=p.mapping==='standard',sw=padSwap(p);
+  const names=std?[sw?'B':'A',sw?'A':'B',sw?'Y':'X',sw?'X':'Y','L','R','ZL','ZR','Select','Start','L3','R3','Up','Down','Left','Right','Home']:[];
+  const id=String(p.id),m=/Vendor: *([0-9a-f]{4}) *Product: *([0-9a-f]{4})/i.exec(id)||/^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id);
+  const v=p.vibrationActuator,x=i=>(p.axes[i]||0).toFixed(2);
+  const down=[];p.buttons.forEach((b,i)=>{const n=Math.round((b.value||0)*100);if(b.pressed||b.touched||n)down.push((names[i]||'B'+i)+(n&&n<100?' '+n+'%':''));});
+  kv('Pressed now',down.join(', ')||'nothing',THEME.go);
+  if(std){kv('Left stick',x(0)+', '+x(1));kv('Right stick',x(2)+', '+x(3));}
+  else kv('Axes',Array.from(p.axes,(a,i)=>x(i)).join('  ')||'none');
+  kv('Inputs',p.buttons.length+' buttons, '+p.axes.length+' axes, '+(std?'standard layout':'non-standard layout'));
+  kv('Rumble',v?'yes':'no');
+  kv('Vendor / product',m?m[1]+' / '+m[2]:'not reported');
+}
+const padTitle=id=>String(id).replace(/\s*\(.*\)\s*$/,'').replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i,'')||'Controller';
+function waitingDevs(){   // allowed for battery reading, but no button pressed yet
+  const left=pads().map(p=>String(p.id).toLowerCase()),out=[],h=n=>n.toString(16).padStart(4,'0');
+  battery.devs.forEach((s,d)=>{const k=left.findIndex(id=>id.includes(h(d.vendorId))&&id.includes(h(d.productId)));if(k>=0)left.splice(k,1);else out.push([d,s]);});
+  return out;
+}
+/* Battery through WebHID (experimental). Permission is asked once; allowed controllers are then read automatically. */
+const battery={msg:'',devs:new Map()};   // HIDDevice -> {level, at}
+function hidStandard(dev,id,view){   // any device that declares a battery usage in its report descriptor
+  const walk=cs=>{for(const c of cs||[]){
+    for(const r of c.inputReports||[]){if(r.reportId!==id)continue;let bit=0;
+      for(const it of r.items||[]){const k=(it.usages||[]).findIndex(x=>x===0x00060020||x===0x00850065);
+        if(k>=0){let v=0,s=bit+k*it.reportSize;for(let b=0;b<it.reportSize&&(s+b)>>3<view.byteLength;b++)v|=((view.getUint8((s+b)>>3)>>((s+b)&7))&1)<<b;
+          return Math.min(100,Math.round(v/(it.logicalMaximum||100)*100))+'%';}
+        bit+=it.reportSize*it.reportCount;}}
+    const x=walk(c.children);if(x)return x;}return null;};
+  return walk(dev.collections);
+}
+function decodeBattery(dev,id,view){
+  const std=hidStandard(dev,id,view);if(std)return std;
+  const at=i=>i>=0&&i<view.byteLength?view.getUint8(i):null,v=dev.vendorId,p=dev.productId;
+  if(v===0x054c){
+    const ds=p===0x0ce6||p===0x0df2,big=view.byteLength>40;
+    const b=at(ds?(id===0x31?53:id===1&&big?52:-1):(id===0x11?31:id===1&&big?29:-1));
+    if(b!=null)return 'about '+Math.min(100,(b&15)*10+5)+'%';
+  }
+  if(v===0x057e&&(id===0x30||id===0x21)){   // the pad only sends five levels, so show words rather than a false percentage
+    const b=at(1);if(b!=null)return ['Empty','Very low','Low (about 50%)','Good','Full'][Math.min(4,b>>5)].replace('Low (about 50%)','Medium (about 50%)')+((b&16)?', charging':'');
+  }
+  return null;
+}
+function askBattery(d){
+  if(d.vendorId===0x054c)d.receiveFeatureReport(d.productId===0x0ce6||d.productId===0x0df2?5:2).catch(()=>{});
+  if(d.vendorId===0x057e)d.sendReport(1,new Uint8Array([0,0,1,64,64,0,1,64,64,2])).catch(()=>{});
+}
+async function watchHid(d){
+  if(battery.devs.has(d))return;
+  const s={level:'',at:0};battery.devs.set(d,s);
+  try{if(!d.opened)await d.open();}catch(e){s.level='cannot open';return;}
+  d.oninputreport=e=>{const t=performance.now();if(t-s.at<1000)return;const r=decodeBattery(d,e.reportId,e.data);if(r){s.level=r;s.at=t;}};
+  askBattery(d);
+}
+const isPadHid=d=>(d.collections||[]).some(c=>c.usagePage===1&&(c.usage===4||c.usage===5));
+if(typeof navigator!=='undefined'&&navigator.hid){
+  navigator.hid.getDevices().then(l=>l.filter(isPadHid).forEach(watchHid));
+  navigator.hid.addEventListener('connect',e=>{if(isPadHid(e.device))watchHid(e.device);});
+  navigator.hid.addEventListener('disconnect',e=>battery.devs.delete(e.device));
+  setInterval(()=>battery.devs.forEach((s,d)=>askBattery(d)),60000);
+}
+function padBattery(p){   // match by vendor and product; identical models are matched in order
+  const m=/Vendor: *([0-9a-f]{4}) *Product: *([0-9a-f]{4})/i.exec(p.id)||/^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(p.id);
+  if(!m)return '';
+  const same=d=>d.vendorId===parseInt(m[1],16)&&d.productId===parseInt(m[2],16);
+  const list=[...battery.devs].filter(([d])=>same(d));
+  const n=pads().filter(q=>q.index<p.index&&q.id===p.id).length;
+  return list[n]?list[n][1].level:'';
+}
+async function testBattery(){
+  if(!navigator.hid){battery.msg='This browser has no WebHID. Try Chrome or Edge on a computer.';return;}
+  try{
+    const l=await navigator.hid.requestDevice({filters:[{usagePage:1,usage:4},{usagePage:1,usage:5}]});
+    battery.msg=l.length?'':'No controller chosen.';l.forEach(watchHid);
+  }catch(e){battery.msg='Could not read the device: '+e.message;}
+}
+const cyc=(arr,v,d)=>arr[(arr.indexOf(v)+d+arr.length)%arr.length];
+const onoff=v=>v?'On':'Off';
+/* LIVE SETTINGS: one definition feeds Settings > Display (lobby) AND Pause > Settings (in game). live:true = safe to change mid-round.
+   Rules that need a fresh round (game, length, rounds, CPU players, mode options) live in the Game category only. */
+const SETTINGS=[
+ {id:'screen',head:'Screen and maps',label:'Screen',live:true,val:()=>SCREEN_NAMES[CFG.screen],adj:d=>{CFG.screen=cyc(SCREENS,CFG.screen,d);saveCfg();},
+  note:'One shared screen uses a single camera that keeps everyone in frame. Vertical split puts players side by side, horizontal split stacks them, grid fills a 2 x N grid. With one player the screen is always full.'},
+ {id:'map',label:'Map',live:true,val:()=>MAP_NAMES[CFG.map],adj:d=>{CFG.map=cyc(MAPS,CFG.map,d);saveCfg();},
+  note:'Overview map shows the whole arena. The position bars show how far each player is (dots collected, or distance along the route), bottom to top or left to right.'},
+ {id:'scope',label:'Map scope',live:true,val:()=>SCOPE_NAMES[CFG.mapScope],adj:d=>{CFG.mapScope=cyc(SCOPES,CFG.mapScope,d);saveCfg();}},
+ {id:'mapPos',label:'Shared map position',live:true,val:()=>MAP_POS_NAMES[CFG.mapPos]+(CFG.mapScope==='shared'?'':'  (set Map scope to shared)'),adj:d=>{CFG.mapPos=cyc(MAP_POS,CFG.mapPos,d);saveCfg();},
+  note:'Where the single shared map sits on the whole screen. Automatic puts it on the dividers between the panes.'},
+ {id:'mapPosPane',label:'Pane map position',live:true,val:()=>MAP_POS_NAMES[CFG.mapPosPane],adj:d=>{CFG.mapPosPane=cyc(MAP_POS,CFG.mapPosPane,d);saveCfg();},
+  note:'Where each per-player map sits inside its pane. Automatic uses the best corner or edge for the map type.'},
+ {id:'ident',head:'Players',label:'Player marks',live:true,val:()=>IDENT_NAMES[CFG.ident],adj:d=>{CFG.ident=cyc(IDENTS,CFG.ident,d);saveCfg();},
+  note:'How players are told apart besides colour: a shape per colour (circle, square, triangle, diamond, star, hexagon, plus, pentagon), a number (P1, P2 ...), both, or none (colour only; maps then use plain dots). Shown next to each name in the lobby, HUD and results, above the player and on the maps.'},
+ {id:'names',label:'Player names above players',live:true,val:()=>onoff(CFG.names)+(anyNamed()?'':'  (nobody has picked a name yet)'),adj:d=>{CFG.names=!CFG.names;saveCfg();},
+  note:'On: a player who picked a saved name (not Guest) shows that name above their character and in the HUD instead of P1, P2 ... Off: names are hidden in the game and players show P1, P2 ... Guests have no name, so they always show P1, P2 ... (results keep names).'},
+ {id:'hud',label:'HUD size',live:true,val:()=>['Small','Medium','Large'][[.85,1,1.25].indexOf(CFG.hud)]||'Medium',adj:d=>{
+    const v=[.85,1,1.25];let i=v.indexOf(CFG.hud);if(i<0)i=1;i=clamp(i+d,0,2);CFG.hud=v[i];saveCfg();}},
+ {id:'dropIn',label:'Drop-in play',live:true,val:()=>onoff(CFG.dropIn!==false),adj:d=>{CFG.dropIn=CFG.dropIn===false;saveCfg();},
+  note:'On: a controller that has not joined can press a button during a round to join. On a keyboard, press that key set\'s OK key.'},
+ {id:'see',head:'Menu, sound and controls',label:'Menu see-through',live:true,val:()=>SEE[seeIdx()].n,adj:d=>{cycleSee(d);}},
+ {id:'align',label:'Text alignment',live:true,val:()=>ALIGNS[alignIdx()],adj:d=>{cycleAlign(d);}},
+ {id:'outer',label:'Outside the border',live:true,val:()=>OUT[outIdx()],adj:d=>{cycleOut(d);}},
+ {id:'head',label:'Header position',live:true,val:()=>HEADS[headIdx()],adj:d=>{cycleHead(d);}},
+ {id:'sound',label:'Sound',live:true,val:()=>onoff(CFG.sound),adj:d=>{CFG.sound=!CFG.sound;saveCfg();}},
+ {id:'touch',label:'Touch controls',live:true,val:()=>({buttons:'Buttons',stick:'Joystick'})[CFG.touchMode],adj:d=>{CFG.touchMode=cyc(TOUCH_MODES,CFG.touchMode,d);saveCfg();applyTouchMode();}},
+ {id:'debug',label:'Debug overlay (F3)',live:true,val:()=>onoff(CFG.debug),adj:d=>{CFG.debug=!CFG.debug;saveCfg();},
+  note:'Diagnostics: shows the leader, each player\'s progress, gap and help level, and in every player\'s pane the last key or button they pressed (kept until their next press, in a corner that does not cover the maps or HUD). Useful for tuning Adaptive and for checking controls.'}];
+const S=id=>SETTINGS.find(x=>x.id===id);
+const anyNamed=()=>slots.some(p=>p&&p.name)||players.some(c=>c.human&&c.profName);   // is there any saved name the setting could show?
+const liveSettings=()=>SETTINGS.filter(x=>x.live);
+/* round options: shown on the lobby (a player reaches them by moving up from their Name row) and in Settings > Game */
+const ROW={
+ game:{label:'Game',val:()=>curMode().name,adj:d=>{CFG.mode=(CFG.mode+d+MODES.length)%MODES.length;saveCfg();buildWorld(true);}},
+ length:{label:'Length',val:()=>lenOf(curMode()).n,adj:d=>{const m=curMode();CFG.len[m.id]=(clamp(CFG.len[m.id]!=null?CFG.len[m.id]:m.lenDef,0,m.lens.length-1)+d+m.lens.length)%m.lens.length;saveCfg();buildWorld(true);}},
+ rounds:{label:'Rounds',val:()=>CFG.series===1?'1 (single round)':'Best of '+CFG.series+' (running totals)',adj:d=>{CFG.series=cyc(SERIES,CFG.series,d);saveCfg();}},
+ screen:S('screen'),map:S('map'),
+ cpu:{label:'CPU players',val:()=>String(Math.min(CFG.ai,maxAI())),adj:d=>{CFG.ai=clamp(Math.min(CFG.ai,maxAI())+d,0,maxAI());saveCfg();}}};
+const modeOptions=()=>(curMode().options?curMode().options():[]);
+const lobbyRows=()=>[ROW.game,ROW.length,ROW.rounds,ROW.screen,ROW.map,ROW.cpu].concat(modeOptions().filter(o=>o.lobby));
+const gameRows=()=>[ROW.game,ROW.length,ROW.rounds,ROW.cpu].concat(modeOptions());
+function optionsChanged(){   // changing shared options clears every Ready so nobody is rushed into a round they did not agree to
+  let any=false;for(const q of slots)if(q&&q.ready){q.ready=false;any=true;}
+  graceT=0;if(any){lobbyMsg='Round options changed: ready up again';lobbyMsgT=3;}
+}
+
+/* ---------- lobby ---------- */
+function joinDevice(dev){
+  if(slotOf(dev))return;
+  const i=slots.indexOf(null);if(i<0)return;   // first gap; players keep their slot when others leave
+  slots[i]={dev,slot:i,nameSel:0,name:'',row:0,lv:2,ready:false,wheel:null};
+  graceT=0;
+}
+function leaveSlot(p){slots[p.slot]=null;graceT=0;}
+function syncSel(p){const o=nameOptions();const i=p.name?o.indexOf(p.name):0;p.nameSel=i<0?0:i;if(i<0)p.name='';}
+function applyNameSel(p){const o=nameOptions();p.name=(p.nameSel===0||p.nameSel===o.length-1)?'':o[p.nameSel];}
+function nameTaken(p){return !!p.name&&slots.some(q=>q&&q!==p&&q.name===p.name);}
+function leaveNameRow(p){   // moving off Name while "+ New" is still selected would leave a player who cannot ready: go back to Guest
+  if(p.row===0&&p.nameSel===nameOptions().length-1){p.nameSel=0;p.name='';}
+}
+function canReady(p){return p.nameSel!==nameOptions().length-1&&!nameTaken(p);}
+
+function lobbyNav(p,act){
+  if(p.wheel){wheelNav(p,act);return;}
+  if(p.ready){if(act==='back'||act==='ok'){p.ready=false;graceT=0;}return;}   // un-ready cancels a pending start
+  const o=nameOptions();
+  if(act==='up'){leaveNameRow(p);p.row=Math.max(-lobbyRows().length,p.row-1);return;}
+  if(act==='down'){leaveNameRow(p);p.row=Math.min(2,p.row+1);return;}
+  if(p.row<0){                                   // shared round options (the rows from lobbyRows())
+    const rows=lobbyRows(),r=rows[Math.max(0,p.row+rows.length)];
+    if(act==='left'){r.adj(-1);optionsChanged();}
+    else if(act==='right'||act==='ok'){r.adj(1);optionsChanged();}
+    else if(act==='back')p.row=0;
+    return;
+  }
+  if(p.row===0){
+    if(act==='left'||act==='right'){p.nameSel=(p.nameSel+(act==='left'?o.length-1:1))%o.length;applyNameSel(p);}
+    else if(act==='ok'){if(p.nameSel===o.length-1)p.wheel={text:'',ch:0};else p.row=1;}
+    else if(act==='back')leaveSlot(p);
+  }else if(p.row===1){
+    if(act==='left')p.lv=(p.lv+LEVELS.length-1)%LEVELS.length;
+    else if(act==='right')p.lv=(p.lv+1)%LEVELS.length;
+    else if(act==='ok')p.row=2;
+    else if(act==='back')p.row=0;
+  }else{
+    if(act==='ok'){if(canReady(p)){p.ready=true;graceT=0;}}
+    else if(act==='back')p.row=1;
+  }
+}
+function wheelNav(p,act){
+  const w=p.wheel,n=LETTERS.length;
+  if(act==='left')w.ch=(w.ch+n-1)%n;
+  else if(act==='right')w.ch=(w.ch+1)%n;
+  else if(act==='up')w.ch=(w.ch+5)%n;
+  else if(act==='down')w.ch=(w.ch+n-5)%n;
+  else if(act==='ok'){
+    if(LETTERS[w.ch]==='✓')finishWheel(p);
+    else if(w.text.length<8)w.text+=LETTERS[w.ch];
+  }
+  else if(act==='menu')finishWheel(p);
+  else if(act==='back'){if(w.text)w.text=w.text.slice(0,-1);else{p.wheel=null;p.nameSel=0;p.name='';}}   // cancelled: back to Guest
+}
+function finishWheel(p){
+  const n=addName(p.wheel.text);p.wheel=null;
+  if(n){p.name=n;syncSel(p);p.row=1;}else{p.nameSel=0;p.name='';}
+}
+function lobbyTick(dt){
+  if(lobbyMsgT>0)lobbyMsgT-=dt;
+  const nr=lobbyRows().length;for(const q of slots)if(q&&q.row<-nr)q.row=-nr;   // the mode changed and has fewer rows
+  if(set.open)return;
+  const j=slots.filter(Boolean);
+  if(j.length&&j.every(p=>p.ready&&!p.wheel&&canReady(p))){
+    graceT+=dt;
+    if(graceT>=GRACE_START){graceT=0;startRound();}
+  }else graceT=0;
+}
+function toLobby(){
+  state='lobby';players=[];results=null;holdMsg='';firstFinT=null;roundSaved=false;set.open=false;graceT=0;
+  for(const p of slots)if(p){p.ready=false;p.wheel=null;p.row=2;}
+  if(IS_TOUCH&&!slotOf('touch'))joinDevice('touch');
+  buildWorld(true);
+  document.getElementById('touch').style.visibility='hidden';
+}
+
+/* ---------- settings ---------- */
+const SET_CATS=['Game','Display','Players','Controls','Controllers','About'];
+function openSettings(dev){set.open=true;set.cat=0;set.focus='cat';set.cur=0;set.scroll=0;set.confirm=null;set.by=whoIs(dev);}
+function closeSettings(){set.open=false;set.confirm=null;}
+function maxAI(){return MAX_PLAYERS-Math.max(1,slots.filter(Boolean).length);}
+function buildPanel(cat,maxW){
+  const rows=[];
+  const info=(t,c,sz)=>{sz=sz||15;for(const l of wrapLines(t,maxW,sz))rows.push({k:'i',t:l,c:c||THEME.info,sz});};
+  const item=(t,v,act,key,adj)=>rows.push({k:'t',t,v,act,key,adj});
+  const name=SET_CATS[cat];
+  if(name==='Game'){
+    gameRows().forEach(r=>item(r.label,r.val(),d=>{if(d){r.adj(d);optionsChanged();}},'game:'+r.label,true));
+    info(curMode().desc,THEME.dim,13);
+    info('These settings start a fresh round. Settings that can change during a round (screen, maps, sound ...) are under Display and in Pause > Settings.',THEME.dim,13);
+  }else if(name==='Display'){
+    SETTINGS.forEach(x=>{item(x.label,x.val(),d=>x.adj(d||1),'set:'+x.id,true);if(x.note){const n=rows.length;info(x.note,THEME.dim,13);rows.slice(n).forEach(r=>r.note=true);}});
+  }else if(name==='Players'){
+    info('Difficulty levels (picked per player in the lobby)',THEME.title,16);
+    LV_SHOW.forEach(i=>info(LEVELS[i].name+': '+LEVELS[i].desc,THEME.info,13));
+    info('Saved players ('+profiles.order.length+')',THEME.title,16);
+    if(!profiles.order.length)info('None yet. Pick "+ New" in the lobby to create one.',THEME.dim,13);
+    for(const n of profiles.order){
+      const p=getProf(n),key='del:'+n;
+      item(n+'   '+p.rounds+' rounds, '+p.pts+' pts, '+p.overall+' wins',set.confirm===key?'Press again to delete':'Delete',()=>{
+        if(set.confirm===key){deleteName(n);set.confirm=null;}else{set.confirm=key;set.confirmT=3;}
+      },key,false);
+    }
+    if(profiles.order.length)item('Delete all saved players',set.confirm==='delall'?'Press again to delete':'Delete all',()=>{
+      if(set.confirm==='delall'){deleteAllNames();set.confirm=null;}else{set.confirm='delall';set.confirmT=3;}
+    },'delall',false);
+  }else if(name==='Controls'){
+    info('Keyboards (up to four players share one keyboard)',THEME.title,16);
+    SCHEMES.forEach((x,i)=>item('Keyboard '+(i+1)+': '+x.hint,CFG.keys[x.id]?'Rebind (custom)':'Rebind',()=>startRebind(x.id),'bind:'+x.id,false));
+    info('Rebind: press Rebind, then the keys for Left, Right, Up, Down, OK and Back in that order. Esc cancels. Esc, Tab, F3 and keys used by another keyboard are refused.',THEME.dim,13);
+    if(Object.keys(CFG.keys).length)item('Reset all keys to default','Reset',()=>resetKeys(),'resetkeys',false);
+    info('Controllers: stick or D-pad moves. A = OK and B = Back in menus. Start = pause during a round, Select = settings in the lobby.',THEME.info,13);
+    info('Any key or button joins the lobby. Tab opens settings, Esc pauses, F3 toggles the debug overlay.',THEME.dim,13);
+  }else if(name==='Controllers'){
+const ps=pads();
+    info(ps.length+' controller'+(ps.length===1?'':'s')+' in use. Identical models look alike, so a coloured sticker helps.',THEME.info,13);
+    item('A and B buttons',{auto:'Auto',xbox:'Xbox (A bottom)',nintendo:'Nintendo (A right)'}[CFG.padLayout],d=>{
+      const v=['auto','xbox','nintendo'];CFG.padLayout=v[(v.indexOf(CFG.padLayout)+(d||1)+3)%3];saveCfg();
+    },'padlayout',true);
+    info('If OK and Back feel swapped on your pad, change this. Auto treats Nintendo pads as A on the right.','#9aa7b8',13);
+        item('Battery levels',navigator.hid?'Allow a controller':'Not supported',()=>testBattery(),'battery',false);
+    info(battery.msg||'Allow each controller once, with a mouse or Enter. Levels then show beside it.',THEME.dim,13);
+    let card=null;
+    const gap=()=>rows.push({k:'i',t:'',c:THEME.dim,sz:13});
+    const line=(t,c,sz)=>rows.push({k:'i',t,c,sz:sz||14,card});
+    const kv=(label,value,c)=>rows.push({k:'kv',label,value,c:c||'#fff',card});
+    for(const p of ps){
+      const id=padId(p),pl=slotOf(id);
+      gap();card={key:id,color:pl?COLORS[pl.slot]:'#9aa0a6'};
+      line('Controller '+(p.index+1)+'  ·  '+(pl?'Player '+(pl.slot+1):'not joined'),pl?COLORS[pl.slot]:'#fff',17);
+      line(padTitle(p.id),THEME.info);
+      kv('Battery',padBattery(p)||'not available');
+      padDetails(p,kv);
+      item('Buzz controller '+(p.index+1),'Rumble',()=>{
+        const q=findPad(id);try{if(q&&q.vibrationActuator&&q.vibrationActuator.playEffect)q.vibrationActuator.playEffect('dual-rumble',{startDelay:0,duration:500,weakMagnitude:1,strongMagnitude:1});}catch(e){}
+      },'buzz:'+id,false);
+      rows[rows.length-1].card=card;
+    }
+    waitingDevs().forEach(([d,st],n)=>{
+      gap();card={key:'hid'+n,color:'#9aa0a6'};
+      line((d.productName||'Controller')+'  ·  press a button to use it','#fff',16);
+      kv('Battery',st.level||'not available');
+    });
+    if(!ps.length&&!battery.devs.size)info('No controllers detected yet. Press a button on one.',THEME.title,14);
+  }else{
+    info(APP_TITLE,THEME.title,18);
+    info(buildLabel(),'#fff',15);
+    info('A demo of the game-template skills: lobby, per-player difficulty (with Adaptive), split screen layouts, maps, settings, pause and results. Swap the game in src/js/30-modes.js.',THEME.info,13);
+    info('Limits: gamepads only appear after a first button press; browsers often cap at 4 pads.',THEME.dim,13);
+  }
+  return rows;
+}
+/* rows of the in-game settings, in the same row format as buildPanel so the same screen renderer draws both */
+function liveRows(maxW){
+  const rows=[];
+  liveSettings().forEach(x=>{
+    rows.push({k:'t',t:x.label,v:x.val(),act:d=>x.adj(d||1),key:'set:'+x.id,adj:true});
+    if(x.note)for(const l of wrapLines(x.note,maxW,13))rows.push({k:'i',t:l,c:THEME.dim,sz:13,note:true});
+  });
+  return rows;
+}
+function panelItems(){return buildPanel(set.cat,560).filter(r=>r.k==='t');}
+function settingsNav(dev,act){
+  if(act==='esc')act='back';
+  if(act==='settings'||act==='menu'){closeSettings();return;}
+  if(set.focus==='cat'){                          // the section line across the top
+    const n=SET_CATS.length;
+    if(act==='left'||act==='right'){set.cat=(set.cat+(act==='left'?n-1:1))%n;set.cur=0;set.scroll=0;set.confirm=null;}
+    else if(act==='down'||act==='ok'){if(panelItems().length){set.focus='panel';set.cur=0;set.scroll=0;}}
+    else if(act==='back')closeSettings();
+    if((act==='down'&&!panelItems().length)||(act==='up'&&set.scroll>0))set.scroll+=act==='down'?1:-1;   // pages with no buttons still scroll
+  }else{
+    const it=panelItems();
+    if(act==='up'){if(set.cur>0)set.cur--;else if(set.scroll>0)set.scroll--;else set.focus='cat';set.confirm=null;}
+    else if(act==='down'){if(set.cur<it.length-1)set.cur++;else if(set.scroll<set.max)set.scroll++;set.confirm=null;}
+    else if(act==='back'){set.focus='cat';set.confirm=null;}
+    else if(it[set.cur]){
+      const t=it[set.cur];
+      if(act==='left'&&t.adj)t.act(-1);
+      else if(act==='right'&&t.adj)t.act(1);
+      else if(act==='ok')t.act(t.adj?1:0);
+    }
+  }
+}
+
+/* ---------- pause ---------- */
+function openPause(dev,msg){
+  if(state!=='play'&&state!=='count')return;
+  pausePrev=state;state='paused';pauseCur=0;pauseView='menu';pauseMsg=msg||'';
+  pauseBy=msg?'':'Paused by '+whoIs(dev);
+  for(const k in touch)touch[k]=0;
+}
+function resume(){state=pausePrev;pauseMsg='';pauseView='menu';}
+function pauseItems(){return ['Resume','Settings','Quit to lobby'];}
+function pauseNav(act){
+  if(pauseView==='settings'){                       // in-game settings: the live subset of SETTINGS, changes apply at once
+    const it=liveSettings(),n=it.length;
+    if(act==='up'){if(!pauseSetCur&&pauseSetScroll>0)pauseSetScroll--;else pauseSetCur=(pauseSetCur+n-1)%n;}
+    else if(act==='down'){if(pauseSetCur===n-1&&pauseSetScroll<pauseSt.max)pauseSetScroll++;else pauseSetCur=(pauseSetCur+1)%n;}
+    else if(act==='left')it[pauseSetCur].adj(-1);
+    else if(act==='right'||act==='ok')it[pauseSetCur].adj(1);
+    else if(act==='back'||act==='esc'||act==='menu'||act==='pause')pauseView='menu';
+    return;
+  }
+  if(act==='esc'||act==='menu'||act==='pause'){resume();return;}
+  if(act==='up')pauseCur=(pauseCur+2)%3;
+  else if(act==='down')pauseCur=(pauseCur+1)%3;
+  else if(act==='back')resume();
+  else if(act==='ok'){
+    if(pauseCur===0)resume();
+    else if(pauseCur===1){pauseView='settings';pauseSetCur=0;pauseSetScroll=0;}
+    else toLobby();
+  }
+}
+/* after a round: next round of a series, otherwise back to the lobby */
+function advanceRound(){if(series.round<series.n){series.round++;startRound(true);}else toLobby();}
+
+/* drop-in: a new device joins a running round; it takes over the CPU of its colour (or any CPU when full) */
+function dropIn(dev){
+  joinDevice(dev);const p=slotOf(dev);if(!p)return;
+  let i=players.findIndex(c=>!c.human&&c.ci===p.slot);
+  if(i<0&&players.length>=MAX_PLAYERS)i=players.findIndex(c=>!c.human);
+  if(i>=0)players.splice(i,1);
+  const m=curMode(),sp=m.spawn(players.length,players.length+1),tag='P'+(p.slot+1);
+  const c={human:true,dev,slot:p.slot,tag,label:'Player '+(p.slot+1),profName:'',lv:p.lv,assist:0,stunT:0,grace:0,ci:p.slot,color:COLORS[p.slot],
+    x:sp.x,y:sp.y,vx:0,vy:0,score:0,leg:0,prog:0,lastT:0,finished:false,finT:0,inv:2,out:false,team:-1,skill:1,wob:0,cam:{x:sp.x,y:sp.y,s:.6}};
+  c.prog=m.progress(c);players.push(c);beep(880,.2);
+}
+
+/* ---------- navigation dispatch ---------- */
+function handleNav(dev,act){
+  if(act==='debug'){CFG.debug=!CFG.debug;saveCfg();return;}
+  if(capture)return;
+  if((act==='viewPrev'||act==='viewNext')&&(set.open||(state==='paused'&&pauseView==='settings'))){cycleView(act==='viewPrev'?-1:1);return;}
+  if(state==='lobby'){
+    if(set.open){settingsNav(dev,act);return;}
+    if(dev==='kb'){if(act==='settings')openSettings('kb');return;}
+    const p=slotOf(dev);
+    if(p&&p.wheel){wheelNav(p,act);return;}
+    if(act==='settings'||act==='menu'){openSettings(dev);return;}
+    if(!p){joinDevice(dev);return;}
+    lobbyNav(p,act);
+  }else if(state==='count'||state==='play'){
+    const joins=dev.startsWith('pad:')?['ok','back','any','viewPrev','viewNext'].includes(act):dev.startsWith('kb')&&dev!=='kb'&&act==='ok';
+    if(joins&&CFG.dropIn!==false&&!slotOf(dev)){dropIn(dev);return;}
+    if(act==='menu'||act==='esc'||act==='pause')openPause(dev);
+  }else if(state==='paused'){
+    pauseNav(act);
+  }else if(state==='done'){
+    if(act==='ok')advanceRound();
+    else if(act==='back'||act==='menu'||act==='esc')toLobby();
+  }
+}
+function processNav(){while(navQ.length){const ev=navQ.shift();handleNav(ev.dev,ev.act);}}
+
+cv.addEventListener('pointerdown',e=>{
+  audioInit();
+  const x=e.clientX,y=e.clientY;
+  for(let i=hits.length-1;i>=0;i--){const h=hits[i];if(x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h){h.fn();return;}}
+  if(IS_TOUCH){if(state==='paused')resume();else if(state==='done')advanceRound();}
+});
+
+/* ---------- round setup ---------- */
+function startRound(next){   // next=true: another round of the same series (keeps totals)
+  const hum=slots.filter(Boolean);
+  if(!hum.length)return;
+  if(!next){series.n=CFG.series;series.round=1;series.totals={};}
+  buildWorld(true);
+  const m=curMode(),aiN=clamp(CFG.ai,0,MAX_PLAYERS-hum.length);
+  const used=new Set(hum.map(p=>p.slot)),free=[];
+  for(let i=0;i<MAX_PLAYERS;i++)if(!used.has(i))free.push(i);
+  const roles=[];
+  for(let i=0;i<aiN;i++)roles.push({ai:true,ci:free[i%free.length],n:i+1});
+  hum.forEach(p=>roles.push({ai:false,p}));
+  players=[];
+  roles.forEach((r,k)=>{
+    const sp=m.spawn(k,roles.length),human=!r.ai,ci=human?r.p.slot:r.ci,tag=human?'P'+(r.p.slot+1):'CPU';
+    players.push({human,dev:human?r.p.dev:null,slot:human?r.p.slot:-1,tag,
+      label:human?(r.p.name?tag+' '+r.p.name:'Player '+(r.p.slot+1)):'CPU '+r.n,profName:human?r.p.name:'',
+      lv:human?r.p.lv:-1,assist:0,stunT:0,grace:0,ci,color:COLORS[ci%8],
+      x:sp.x,y:sp.y,vx:0,vy:0,score:0,leg:0,prog:0,lastT:0,finished:false,finT:0,inv:0,out:false,team:-1,
+      skill:.8+rand()*.15,wob:rand()*6,cam:{x:sp.x,y:sp.y,s:.6}});
+  });
+  for(const c of players)c.prog=m.progress(c);
+  state='count';cdT=3.6;roundT=0;doneT=0;holdMsg='';firstFinT=null;results=null;roundSaved=false;set.open=false;
+  m.start();snapCams();
+  if(IS_TOUCH)document.getElementById('touch').style.visibility='visible';
+}
+
+/* ---------- movement, assist, AI ---------- */
+function aiControl(c){
+  const t=curMode().aiTarget(c);
+  if(!t)return NO_INPUT;
+  let dx=t.x-c.x,dy=t.y-c.y;const d=Math.hypot(dx,dy)||1;dx/=d;dy/=d;
+  const w=Math.sin(roundT*1.3+c.wob)*.18;                      // a little wander so CPUs are not clones
+  const ax=dx-dy*w,ay=dy+dx*w,m=Math.hypot(ax,ay)||1;
+  return {mx:ax/m*c.skill,my:ay/m*c.skill};
+}
+function stepWalker(c,inp,dt,P,boost){
+  let mx=inp.mx,my=inp.my;const mag=Math.hypot(mx,my);
+  if(mag>.05&&(P.as>0)){
+    let ux=mx/mag,uy=my/mag;
+    const t=curMode().aiTarget(c);
+    if(t){                                                     // pull towards the target, but never against what the player wants
+      const tx=t.x-c.x,ty=t.y-c.y,td=Math.hypot(tx,ty)||1,align=(ux*tx+uy*ty)/td;
+      if(align>-.3){const k=.4*P.as;ux=ux*(1-k)+tx/td*k;uy=uy*(1-k)+ty/td*k;}
+    }
+    for(const r of obstacles()){                                   // slide round rocks
+      const dx=c.x-r.x,dy=c.y-r.y,dd=Math.hypot(dx,dy)-r.r-WALK.r;
+      if(dd<70&&dd>-5){const w=(1-Math.max(0,dd)/70)*P.as*1.2,l=Math.hypot(dx,dy)||1;ux+=dx/l*w;uy+=dy/l*w;}
+    }
+    const ul=Math.hypot(ux,uy)||1;mx=ux/ul*mag;my=uy/ul*mag;
+  }
+  const sp=WALK.max*boost,k=Math.min(1,dt*WALK.acc);
+  c.vx+=(mx*sp-c.vx)*k;c.vy+=(my*sp-c.vy)*k;
+  c.x+=c.vx*dt;c.y+=c.vy*dt;
+  c.x=clamp(c.x,44,WW-44);c.y=clamp(c.y,44,WH-44);
+  for(const r of obstacles()){
+    const dx=c.x-r.x,dy=c.y-r.y,d=Math.hypot(dx,dy),min=r.r+WALK.r;
+    if(d<min&&d>.01){
+      const nx=dx/d,ny=dy/d,vn=c.vx*nx+c.vy*ny;
+      c.x=r.x+nx*min;c.y=r.y+ny*min;
+      if(vn<0){c.vx-=vn*nx*1.3;c.vy-=vn*ny*1.3;if(-vn>CRASH_V&&state==='play')crashHit(c);}   // slide along, hard hits stun
+    }
+  }
+}
+function crashHit(c){
+  if(!c.human||c.stunT>0||c.grace>0)return;
+  const P=prm(c);
+  if(P.stun<=0){c.vx*=.5;c.vy*=.5;c.grace=.9;}        // soft bump: keep going at half speed
+  else{c.stunT=P.stun;c.grace=P.stun+.9;c.vx=c.vy=0;}
+}
+function collide(){
+  for(let i=0;i<players.length;i++)for(let j=i+1;j<players.length;j++){
+    const a=players[i],b=players[j];if(a.inv>0||b.inv>0||a.out||b.out)continue;
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),min=WALK.r*2;
+    if(d<min&&d>.01){
+      const nx=dx/d,ny=dy/d,ov=(min-d)/2;
+      a.x-=nx*ov;a.y-=ny*ov;b.x+=nx*ov;b.y+=ny*ov;
+      const rv=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
+      if(rv>0){
+        const im=rv*.65;a.vx-=im*nx;a.vy-=im*ny;b.vx+=im*nx;b.vy+=im*ny;
+        if(rv>CRASH_V*1.4&&state==='play'){crashHit(a);crashHit(b);}
+      }
+    }
+  }
+}
+function missingDevice(){
+  for(const c of players)if(c.human&&!devAlive(c.dev))return c.label+' ('+devLabel(c.dev)+')';
+  return '';
+}
+
+/* ---------- one fixed 1/60 s step ---------- */
+function update(dt){
+  const m=curMode();
+  if(state==='count'){
+    const miss=missingDevice();
+    if(miss){holdMsg='Waiting for '+miss+'...';return;}   // countdown holds while a joined device is missing
+    holdMsg='';
+    const before=Math.ceil(cdT);cdT-=dt;
+    if(Math.ceil(cdT)!==before&&cdT>0&&cdT<3)beep(440,.12);
+    if(cdT<=0){state='play';beep(880,.4);}
+  }else if(state==='play'){
+    const miss=missingDevice();
+    if(miss){openPause('kb','Controller disconnected: '+miss);return;}
+  }
+  if(state==='play'){m.tick(dt);roundT+=dt;}else if(state==='done')roundT+=dt;
+  const humans=players.filter(c=>c.human);
+  // snapshot of every player's progress before anyone moves, so update order never decides who gets help
+  for(const c of players)c.prog=m.progress(c);
+  const lead=state==='play'?adaptiveStep(players,dt):Math.max.apply(null,players.filter(c=>!c.out).map(c=>c.prog).concat([0]));
+  dbg.lead=lead;
+  for(const c of players){
+    const P=prm(c);
+    if(c.out){c.vx=c.vy=0;continue;}                  // eliminated (set by the mode): no movement, no help, not the lead
+    if(c.inv>0)c.inv-=dt;
+    if(c.grace>0)c.grace-=dt;
+    if(c.stunT>0){c.stunT-=dt;c.vx=c.vy=0;if(c.stunT<=0)c.stunT=0;}
+    else{
+      let inp;
+      if(state==='count'||c.finished)inp=NO_INPUT;
+      else if(c.human)inp=getInput(c.dev);
+      else inp=aiControl(c);
+      let boost=1;
+      if(c.human&&state==='play'&&P.cu>0)boost=1+clamp((lead-c.prog)/600,0,P.cu);   // catch-up speed boost
+      stepWalker(c,inp,dt,P,boost);
+    }
+    if(state==='play'&&!c.finished){
+      const was=c.finished;m.touch(c,P);
+      if(c.finished&&!was&&c.human&&humans.length>1&&firstFinT===null)firstFinT=roundT;
+    }
+  }
+  collide();
+  if(state==='play'){
+    const timedOut=firstFinT!==null&&roundT-firstFinT>=FIRST_FIN_TIMEOUT;
+    if(m.over(humans)||timedOut){doneT+=dt;if(doneT>1.2||timedOut){state='done';finishRound();}}
+  }
+}
+const standings=()=>curMode().rank(players);
+const rankHumans=list=>curMode().rank(list);
+function finishRound(){
+  if(roundSaved)return;roundSaved=true;
+  const m=curMode(),st=standings(),humans=players.filter(c=>c.human);
+  for(const c of players)c.prog=m.progress(c);
+  const classes=[];
+  for(const lv of LV_SHOW){
+    const list=rankHumans(humans.filter(c=>c.lv===lv));
+    if(list.length)classes.push({lv,list});
+  }
+  const hr0=rankHumans(humans);                // series points: 1st human gets n, last gets 1
+  hr0.forEach((c,i)=>{series.totals[c.slot]=(series.totals[c.slot]||0)+(humans.length-i);});
+  results={overall:st,classes,multi:humans.length>1,summary:m.summary?m.summary():[],round:series.round,n:series.n};
+  for(const c of humans){                      // saved profiles: named players only
+    if(!c.profName)continue;
+    const p=getProf(c.profName);
+    p.rounds++;if(c.finished)p.fin++;p.pts+=c.score||0;
+    const b=m.bestOf(c);
+    if(b!=null){const old=p.best[m.id];if(old==null||(m.bestHigh?b>old:b<old))p.best[m.id]=b;}
+  }
+  if(humans.length>1){
+    const hr=rankHumans(humans);
+    if(hr[0].profName)getProf(hr[0].profName).overall++;
+    for(const cl of classes){const w=cl.list[0];if(w.profName)getProf(w.profName).wins[LEVELS[cl.lv].name]++;}
+  }
+  saveProfiles();
+}
+/* ---------- screen layouts and cameras (skill 04) ---------- */
+function camTarget(list,w,h){
+  let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;
+  for(const c of list){mnx=Math.min(mnx,c.x);mny=Math.min(mny,c.y);mxx=Math.max(mxx,c.x);mxy=Math.max(mxy,c.y);}
+  let cx=(mnx+mxx)/2,cy=(mny+mxy)/2;
+  if(list.length===1){cx+=list[0].vx*.25;cy+=list[0].vy*.25;}
+  const base=clamp(Math.min(w,h)/820,.4,1.3);
+  const sc=Math.max(clamp(Math.min(w/(mxx-mnx+460),h/(mxy-mny+460),base),.3,1.8),w/WW,h/WH);   // never zoom out past the arena
+  const hw=w/(2*sc),hh=h/(2*sc);                 // keep the view inside the arena: no black borders
+  cx=hw*2>=WW?WW/2:clamp(cx,hw,WW-hw);cy=hh*2>=WH?WH/2:clamp(cy,hh,WH-hh);
+  return {x:cx,y:cy,s:sc};
+}
+/* rows x columns for n player panes. Rows may hold fewer panes than columns (e.g. 5 players in 3+2): that row's panes get wider. */
+function splitDims(n,screen){
+  if(screen==='vertical'){const cols=n<=4?n:Math.ceil(n/2);return {cols,rows:Math.ceil(n/cols)};}       // dividers are vertical lines
+  if(screen==='horizontal'){const rows=n<=4?n:Math.ceil(n/2);return {rows,cols:Math.ceil(n/rows)};}     // dividers are horizontal lines
+  const cols=n===2?(VW>=VH?2:1):(n<=4?2:3);return {cols,rows:Math.ceil(n/cols)};                         // grid
+}
+function layoutPanes(){
+  const hs=players.filter(c=>c.human);
+  if(!hs.length)return [{x:0,y:0,w:VW,h:VH,cam,list:players,focus:null,shared:true}];
+  if(hs.length===1||CFG.screen==='shared')return [{x:0,y:0,w:VW,h:VH,cam,list:hs,focus:hs.length===1?hs[0]:null,shared:hs.length>1}];
+  const n=hs.length,d=splitDims(n,CFG.screen),ch=VH/d.rows,out=[];
+  hs.forEach((c,i)=>{
+    const r=Math.floor(i/d.cols),inRow=Math.min(d.cols,n-r*d.cols),cw=VW/inRow;
+    out.push({x:(i%d.cols)*cw,y:r*ch,w:cw,h:ch,cam:c.cam,list:[c],focus:c,shared:false});
+  });
+  return out;
+}
+function snapCams(){
+  for(const p of layoutPanes()){const t=camTarget(p.list,p.w,p.h);p.cam.x=t.x;p.cam.y=t.y;p.cam.s=t.s;}
+}
+function updateCams(dt){
+  const k=1-Math.exp(-5*dt);
+  for(const p of layoutPanes()){
+    const t=camTarget(p.list,p.w,p.h);
+    p.cam.x+=(t.x-p.cam.x)*k;p.cam.y+=(t.y-p.cam.y)*k;p.cam.s+=(t.s-p.cam.s)*k;
+  }
+}
+
+/* ---------- maps (skill 05): kind = world | vertical | horizontal, scope = pane | shared ---------- */
+function mapDims(kind,w,h){
+  if(kind==='vertical')return {w:36,h:clamp(h*.5,120,240)};
+  if(kind==='horizontal')return {w:clamp(w*.5,160,320),h:36};
+  const mw=clamp(w*.28,110,170);return {w:mw,h:mw*WH/WW+16};
+}
+/* anchor a w x h box inside `box` at one of the nine named positions (MAP_POS); bottom positions keep clear of the touch buttons */
+function anchorRect(d,box,pos,m){
+  m=m||10;const L=pos.indexOf('left')>=0,R=pos.indexOf('right')>=0,T=pos.indexOf('top')===0,B=pos.indexOf('bottom')===0;
+  const x=L?box.x+m:R?box.x+box.w-d.w-m:box.x+(box.w-d.w)/2;
+  const y=T?box.y+m:B?box.y+box.h-d.h-(IS_TOUCH?130:m):box.y+(box.h-d.h)/2;
+  return {x,y,w:d.w,h:d.h};
+}
+function paneMapRect(kind,p){             // anchored inside one pane
+  const d=mapDims(kind,p.w,p.h);
+  if(CFG.mapPosPane!=='auto')return anchorRect(d,p,CFG.mapPosPane);
+  if(kind==='vertical')return {x:p.x+p.w-d.w-10,y:p.y+(p.h-d.h)/2,w:d.w,h:d.h};
+  if(kind==='horizontal')return {x:p.x+(p.w-d.w)/2,y:p.y+p.h-d.h-(IS_TOUCH?130:16),w:d.w,h:d.h};
+  return {x:p.x+p.w-d.w-10,y:p.y+10,w:d.w,h:d.h};
+}
+function sharedMapRect(kind,panes){       // one map for everybody: settable (CFG.mapPos) or, when Automatic, on the dividers
+  const d=mapDims(kind,VW,VH),split=panes.length>1,scr=CFG.screen;
+  if(CFG.mapPos!=='auto')return anchorRect(d,{x:0,y:0,w:VW,h:VH},CFG.mapPos);
+  const vDiv=split&&(scr==='vertical'||scr==='grid'),hDiv=split&&(scr==='horizontal'||scr==='grid');
+  if(kind==='vertical')return {x:vDiv?VW/2-d.w/2:VW-d.w-10,y:(VH-d.h)/2,w:d.w,h:d.h};
+  if(kind==='horizontal')return {x:(VW-d.w)/2,y:hDiv?VH/2-d.h/2:VH-d.h-(IS_TOUCH?130:16),w:d.w,h:d.h};
+  return {x:vDiv||hDiv?VW/2-d.w/2:VW-d.w-10,y:hDiv?VH/2-d.h/2:10,w:d.w,h:d.h};
+}
+/* player marker on maps: the same badge (colour + shape per colour) as everywhere else, plus a white ring for the focused player */
+function drawMark(x,y,r,c,focus){
+  drawBadge(x,y,r,c,{map:true});
+  if(focus){shapePath(x,y,r+3,identShape()?c.ci:0);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();}
+}
+function mapJobs(panes){                  // [{kind,rect,focus,clip}] to draw this frame
+  const kind=CFG.map;if(kind==='off')return [];
+  if(CFG.mapScope==='shared'&&panes.length>1)return [{kind,rect:sharedMapRect(kind,panes),focus:null,clip:null}];
+  return panes.map(p=>({kind,rect:paneMapRect(kind,p),focus:p.focus,clip:p}));
+}
+function drawMap(job){
+  const {kind,rect:r,focus}=job,m=curMode();
+  ctx.save();
+  if(job.clip){ctx.beginPath();ctx.rect(job.clip.x,job.clip.y,job.clip.w,job.clip.h);ctx.clip();}
+  rrect(r.x,r.y,r.w,r.h,10,'rgba(0,0,0,.45)');
+  if(kind==='world'){
+    const s=Math.min((r.w-12)/WW,(r.h-12)/WH),ox=r.x+(r.w-WW*s)/2,oy=r.y+(r.h-WH*s)/2;
+    ctx.fillStyle='rgba(255,255,255,.1)';ctx.fillRect(ox,oy,WW*s,WH*s);
+    ctx.fillStyle='rgba(180,185,195,.55)';
+    for(const k of obstacles()){ctx.beginPath();ctx.arc(ox+k.x*s,oy+k.y*s,Math.max(1.5,k.r*s),0,7);ctx.fill();}
+    const dot=(x,y,col,rad)=>{ctx.fillStyle=col;ctx.beginPath();ctx.arc(ox+x*s,oy+y*s,rad,0,7);ctx.fill();};
+    for(const k of m.marks())dot(k.x,k.y,k.col,k.r);
+    for(const c of players)drawMark(ox+c.x*s,oy+c.y*s,c.human?4.5:3.2,c,c===focus);
+  }else{
+    const vert=kind==='vertical',max=Math.max(1,m.maxProgress()),pad=14;
+    const len=(vert?r.h:r.w)-pad*2,pos=f=>vert?{x:r.x+r.w/2,y:r.y+r.h-pad-f*len}:{x:r.x+pad+f*len,y:r.y+r.h/2};
+    const a=pos(0),b=pos(1);
+    ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.lineCap='butt';
+    const be=m.barEnd();txt(be,b.x+(vert?0:(be==='★'?0:6)),b.y+(vert?-4:(be==='★'?6:4)),be==='★'?14:11,be==='★'?'#ffd23f':THEME.dim,vert||be==='★'?'center':'left',false);   // label at the far end of the bar
+    const placed=[];
+    for(const c of players.slice().sort((p,q)=>p.prog-q.prog)){
+      const f=clamp(c.prog/max,0,1),p=pos(f);let lane=0;
+      for(const q of placed)if(Math.abs((vert?q.y-p.y:q.x-p.x))<13)lane++;
+      const off=lane?(lane%2?1:-1)*Math.ceil(lane/2)*9:0;placed.push(p);
+      const mx=vert?p.x+off:p.x,my=vert?p.y:p.y+off;
+      drawMark(mx,my,c.human?6.5:4.5,c,c===focus);
+    }
+  }
+  ctx.restore();
+}
+/* ---------- drawing helpers ---------- */
+function ordinal(n){const s=['th','st','nd','rd'],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);}
+function fmt(t){const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(2);}
+function txt(s,x,y,size,col,al,stroke,maxW){   // maxW: shrink, then squeeze, so text never leaves its box
+  ctx.font='bold '+size+'px system-ui,sans-serif';
+  while(maxW&&size>11&&ctx.measureText(s).width>maxW)ctx.font='bold '+(--size)+'px system-ui,sans-serif';ctx.textAlign=al||'left';ctx.textBaseline='alphabetic';
+  ctx.lineWidth=Math.max(3,size/6);ctx.strokeStyle='rgba(0,0,0,.75)';ctx.lineJoin='round';
+  if(stroke!==false)ctx.strokeText(s,x,y,maxW||undefined);ctx.fillStyle=col||'#fff';ctx.fillText(s,x,y,maxW||undefined);
+}
+function wrapLines(s,maxW,size){
+  ctx.font=size+'px system-ui,sans-serif';
+  const w=String(s).split(' '),out=[];let l='';
+  for(const x of w){const t=l?l+' '+x:x;if(ctx.measureText(t).width>maxW&&l){out.push(l);l=x;}else l=t;}
+  if(l)out.push(l);return out;
+}
+function rrect(x,y,w,h,r,fill,stroke,lw){
+  ctx.beginPath();ctx.roundRect(x,y,w,h,r);
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.lineWidth=lw||2;ctx.strokeStyle=stroke;ctx.stroke();}
+}
+/* PLAYER MARKS: every player has a colour AND a shape (SHAPE_NAMES, by colour index) and a number (P1, P2 ...). CFG.ident picks both / shape only / number only / none.
+   The same badge is used in the lobby (left of "P1  Red"), HUD, results, maps and above the character. */
+function shapePath(x,y,r,i){
+  ctx.beginPath();
+  const poly=(n,rot,rr)=>{for(let k=0;k<n;k++){const a=rot+k*2*Math.PI/n,px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;if(k)ctx.lineTo(px,py);else ctx.moveTo(px,py);}ctx.closePath();};
+  switch(((i%8)+8)%8){
+    case 0:ctx.arc(x,y,r,0,7);break;                                   // circle
+    case 1:ctx.rect(x-r*.85,y-r*.85,r*1.7,r*1.7);break;                // square
+    case 2:poly(3,-Math.PI/2,r*1.2);break;                             // triangle
+    case 3:poly(4,-Math.PI/2,r*1.25);break;                            // diamond
+    case 4:for(let k=0;k<10;k++){const a=-Math.PI/2+k*Math.PI/5,rr=k%2?r*.5:r*1.2,px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;if(k)ctx.lineTo(px,py);else ctx.moveTo(px,py);}ctx.closePath();break;   // star
+    case 5:poly(6,0,r*1.1);break;                                      // hexagon
+    case 6:{const t=r*.4;ctx.moveTo(x-t,y-r);ctx.lineTo(x+t,y-r);ctx.lineTo(x+t,y-t);ctx.lineTo(x+r,y-t);ctx.lineTo(x+r,y+t);ctx.lineTo(x+t,y+t);ctx.lineTo(x+t,y+r);ctx.lineTo(x-t,y+r);ctx.lineTo(x-t,y+t);ctx.lineTo(x-r,y+t);ctx.lineTo(x-r,y-t);ctx.lineTo(x-t,y-t);ctx.closePath();break;}   // plus
+    default:poly(5,-Math.PI/2,r*1.15);                                 // pentagon
+  }
+}
+const identShape=()=>CFG.ident==='both'||CFG.ident==='shape', identNum=()=>CFG.ident==='both'||CFG.ident==='num', identNone=()=>CFG.ident==='none';
+function drawBadge(x,y,r,c,opt){   // c = anything with {color, ci}; opt.map = thinner outline for small map markers
+  shapePath(x,y,r,identShape()?c.ci:0);
+  ctx.lineJoin='round';ctx.lineWidth=opt&&opt.map?2:Math.max(3,r*.32);ctx.strokeStyle='rgba(0,0,0,.75)';ctx.stroke();   // outline first, then the fill on top: the same thin outline as the text and the arrows
+  ctx.fillStyle=c.color;ctx.fill();
+}
+/* what is written above a player in the world: their saved name (if set and CFG.names is on), otherwise P1, P2 ... (when numbers are shown) */
+/* HUD name: 'P1 ANNA' for a named player, 'Player 1' for a Guest or when names are switched off (CFG.names) */
+function hudName(c){return !c.human?c.label:((CFG.names&&c.profName)?c.tag+' '+c.profName:'Player '+(c.slot+1));}
+function tagText(c){return (CFG.names&&c.profName)?c.profName:(identNum()?c.tag:'');}
+
+let paneZoom=1;   // camera zoom of the pane being drawn: tags above players are enlarged when zoomed out so they stay readable
+function drawWalker(c){
+  ctx.save();ctx.translate(c.x,c.y);
+  if(c.inv>0&&Math.floor(c.inv*10)%2)ctx.globalAlpha=.4;
+  if(c.out)ctx.globalAlpha=.3;
+  const sp=Math.hypot(c.vx,c.vy),bob=Math.sin((typeof performance!=='undefined'?performance.now():0)/90)*Math.min(2.5,sp/60);
+  ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(3,WALK.r*.7,WALK.r*1.05,WALK.r*.6,0,0,7);ctx.fill();
+  if(c.lv===LV_ADAPTIVE&&c.assist>.03){ctx.strokeStyle=THEME.help;ctx.globalAlpha*=.25+.55*c.assist;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,bob,WALK.r+6,0,7);ctx.stroke();ctx.globalAlpha=1;}
+  ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,bob,WALK.r,0,7);ctx.fill();ctx.stroke();
+  const fx=sp>10?c.vx/sp:0,fy=sp>10?c.vy/sp:1;               // eyes look where the walker is heading
+  ctx.fillStyle='#fff';for(const s of[-1,1]){ctx.beginPath();ctx.arc(-fy*s*5+fx*5,bob+fx*s*5+fy*5,4,0,7);ctx.fill();}
+  ctx.fillStyle='#000';for(const s of[-1,1]){ctx.beginPath();ctx.arc(-fy*s*5+fx*7,bob+fx*s*5+fy*7,2,0,7);ctx.fill();}
+  ctx.restore();
+  if(c.human){
+    const k=clamp(.8/paneZoom,1,2.2);
+    ctx.save();ctx.translate(c.x,c.y-28-6*k);ctx.scale(k,k);
+    const label=tagText(c),sh=identShape();
+    ctx.font='bold 15px system-ui';ctx.textAlign='center';
+    const tw=label?ctx.measureText(label).width:0,total=tw+(sh&&label?20:0)+(sh&&!label?16:0),x0=-total/2;
+    if(sh)drawBadge(x0+8,-18,8,c);                                      // shape in the player colour
+    if(label){ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.fillStyle='#fff';const tx=x0+(sh?20:0)+tw/2;ctx.strokeText(label,tx,-13);ctx.fillText(label,tx,-13);}
+    ctx.fillStyle=c.color;ctx.strokeStyle='#000';ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(-6,-4);ctx.lineTo(6,-4);ctx.lineTo(0,4);ctx.closePath();ctx.stroke();ctx.fill();
+    if(c.stunT>0){ctx.fillStyle=THEME.title;ctx.fillText('*  *',0,-34);}
+    ctx.restore();
+  }
+}
+function drawWorldPane(p){
+  ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();
+  ctx.fillStyle=THEME.bg;ctx.fillRect(p.x,p.y,p.w,p.h);
+  paneZoom=p.cam.s;
+  ctx.translate(p.x+p.w/2,p.y+p.h/2);ctx.scale(p.cam.s,p.cam.s);ctx.translate(-p.cam.x,-p.cam.y);
+  if(world)ctx.drawImage(world,0,0,WW,WH);
+  curMode().drawItems(ctx);
+  const sorted=players.slice().sort((a,b)=>a.y-b.y);
+  for(const c of sorted)drawWalker(c);
+  ctx.restore();
+}
+function playerLines(c,st,x,y,hs){
+  const pl=st.indexOf(c)+1;
+  ctx.fillStyle=c.color;ctx.fillRect(x,y-18*hs,6,44*hs);
+  const bw=14*hs,none=identNone();
+  if(!none)drawBadge(x+14+bw*.6,y-6*hs,bw*.5,c);                           // badge left of the name
+  txt(hudName(c),x+14+(none?0:bw*1.5),y,18*hs,THEME.text);
+  txt(lvLabel(c),x+14,y+22*hs,14*hs,c.lv===LV_ADAPTIVE&&c.assist>.02?THEME.help:THEME.info);
+  if(c.human&&String(c.dev).startsWith('pad:')){const gp=findPad(c.dev);if(gp){ctx.font='bold '+14*hs+'px system-ui,sans-serif';
+    drawBatteryPad(x+22+ctx.measureText(lvLabel(c)).width,y+10*hs,24*hs,c.color,levelOf(padBattery(gp)),true);}}
+  txt(`${ordinal(pl)} / ${players.length}   ${curMode().status(c)}`,x+14,y+42*hs,15*hs,THEME.text);
+}
+function drawPaneHUD(p,st){
+  const hs=CFG.hud*(p.w<500?.85:1),m=curMode();
+  ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();ctx.translate(p.x,p.y);
+  if(p.focus)playerLines(p.focus,st,12,30*hs,hs);
+  else p.list.forEach((c,i)=>playerLines(c,st,12,30*hs+i*66*hs,hs));
+  if(state!=='lobby'){
+    txt(m.top(),p.w/2,26*hs,16*hs,'#ddd','center');
+    if(firstFinT!==null&&state==='play')txt('Results in '+Math.max(0,Math.ceil(FIRST_FIN_TIMEOUT-(roundT-firstFinT)))+'s',p.w/2,48*hs,15*hs,THEME.title,'center');
+  }
+  const c=p.focus;
+  if(c&&state==='play'){
+    if(c.finished)txt('FINISHED! '+ordinal(st.indexOf(c)+1),p.w/2,p.h*.25,32*hs,THEME.go,'center');
+    else if(c.stunT>0)txt('BUMP!',p.w/2,p.h*.25,36*hs,THEME.title,'center');
+    else{const b=m.banner(c);if(b)txt(b,p.w/2,p.h*.3,22*hs,THEME.title,'center');}
+  }
+  ctx.restore();
+}
+function drawFrameWorld(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.fillStyle=THEME.bg;ctx.fillRect(0,0,VW,VH);
+  const panes=layoutPanes();
+  for(const p of panes)drawWorldPane(p);
+  if(state==='lobby')return panes;
+  const st=standings();
+  for(const p of panes)drawPaneHUD(p,st);
+  if(panes.length>1){ctx.fillStyle='#000';for(const p of panes){ctx.fillRect(p.x,p.y,p.w,2);ctx.fillRect(p.x,p.y,2,p.h);}}
+  for(const j of mapJobs(panes))drawMap(j);
+  if(state==='count'){
+    if(holdMsg)txt(holdMsg,VW/2,VH/2+10,26,THEME.title,'center');
+    else{const n=Math.ceil(cdT-.6);txt(n>0?String(n):'GO!',VW/2,VH/2+30,120,n>0?THEME.text:THEME.go,'center');}
+  }else if(state==='play'&&roundT<.9)txt('GO!',VW/2,VH/2+30,120,THEME.go,'center');
+  drawDebug();
+  drawKeyLog(panes);
+  return panes;
+}
+
+/* ---------- lobby / settings / pause / results screens ---------- */
+function drawWheel(p,x,y,w,h){
+  const wl=p.wheel;
+  txt('Type a name',x+w/2,y+20,14,THEME.dim,'center',false);
+  txt((wl.text||'_')+'_',x+w/2,y+50,26,'#fff','center');
+  const n=LETTERS.length,cx=x+w/2,cy=y+h*.62,step=Math.min(26,(w-30)/9);
+  for(let o=-4;o<=4;o++){
+    const L=LETTERS[(wl.ch+o+n*3)%n],a=1-Math.abs(o)*.2;
+    ctx.globalAlpha=Math.max(.15,a);
+    txt(L,cx+o*step,cy+(o===0?8:0),o===0?32:20,o===0?THEME.title:'#fff',o===0?'center':'center',o===0);
+  }
+  ctx.globalAlpha=1;
+  txt('◀ ▶ letter · ▲ ▼ jump · OK add · BACK delete · ✓ done',x+w/2,y+h-12,11,THEME.dim,'center',false);
+}
+/* The original menu look: grey label right-aligned just left of centre, white value left-aligned just right of centre.
+   The row under the cursor gets a marker, a white label and a yellow value with arrows when it can be adjusted. */
+function menuRow(cx,y,label,val,o){
+  const sz=o.sz||22,sel=!!o.sel;
+  txt((sel?'▶ ':'')+label,cx-14,y,sz,sel?'#fff':THEME.label,'right');
+  if(val!=null)txt((o.adj&&sel?'◀ ':'')+val+(o.adj&&sel?' ▶':''),cx+14,y,sz,o.col||(sel?THEME.title:'#fff'),'left');
+}
+let LT={s:1,ox:0,oy:0};   // transform of the player cell being drawn (lobby shrinks cells to fit), so click areas stay in screen space
+function lhit(x,y,w,h,fn){hits.push({x:LT.ox+x*LT.s,y:LT.oy+y*LT.s,w:w*LT.s,h:h*LT.s,fn});}
+function drawPlayer(p,cx,y0,colW,bh,sz,rh){
+  const col=COLORS[p.slot],hl=!p.ready&&!p.wheel;
+  ctx.fillStyle=col;ctx.fillRect(cx-colW*.42,y0,colW*.84,3);
+  const head='P'+(p.slot+1)+'  '+COLOR_NAMES[p.slot];
+  ctx.font='bold 18px system-ui,sans-serif';const hw=ctx.measureText(head).width;
+  if(identNone())txt(head,cx,y0+26,18,col,'center');
+  else{drawBadge(cx-hw/2-16,y0+20,10,{color:col,ci:p.slot});             // shape badge to the left of "P1  Red"
+    txt(head,cx+10,y0+26,18,col,'center');}
+  txt(devHint(p.dev),cx,y0+44,12,THEME.dim,'center',false);
+  if(p.wheel){drawWheel(p,cx-colW/2,y0+48,colW,bh-48);return;}
+  const newName=p.nameSel===nameOptions().length-1;
+  const rows=[
+    {k:'Name',v:newName?'+ New':(p.name||'Guest'),adj:true,fn:()=>{leaveNameRow(p);p.row=0;}},
+    {k:'Level',v:LEVELS[p.lv].name,adj:true,fn:()=>{leaveNameRow(p);p.row=1;p.lv=(p.lv+1)%LEVELS.length;}},
+    {k:'Ready',v:p.ready?'READY!':'not yet',adj:false,col:p.ready?THEME.go:'#888',fn:()=>{leaveNameRow(p);p.row=2;if(p.ready){p.ready=false;graceT=0;}else if(canReady(p)){p.ready=true;graceT=0;}}}];
+  rows.forEach((r,i)=>{
+    const y=y0+76+i*rh;
+    menuRow(cx,y,r.k,r.v,{sz,sel:hl&&p.row===i,adj:r.adj,col:r.col});
+    lhit(cx-colW/2,y-sz,colW,rh,r.fn);
+  });
+  const ny=y0+76+3*rh;
+  if(nameTaken(p))txt('that name is already in use',cx,ny,12,THEME.bad,'center',false);
+  else if(hl&&p.row===1)wrapLines(LEVELS[p.lv].desc,colW-16,12).slice(0,3).forEach((l,i)=>txt(l,cx,ny+i*15,12,'#aab6c6','center',false));
+}
+/* one gamepad icon per connected controller, top right: see-through while only connected, solid in the player colour once joined */
+function drawPadIcon(x,y,w,color,solid){
+  const h=w*.62;
+  ctx.save();ctx.globalAlpha=solid?1:.3;ctx.fillStyle=color;
+  ctx.beginPath();
+  ctx.moveTo(x+w*.22,y);ctx.lineTo(x+w*.78,y);
+  ctx.quadraticCurveTo(x+w*.9,y,x+w*.95,y+h*.5);
+  ctx.quadraticCurveTo(x+w,y+h*.95,x+w*.86,y+h);
+  ctx.quadraticCurveTo(x+w*.74,y+h*1.02,x+w*.66,y+h*.78);
+  ctx.lineTo(x+w*.34,y+h*.78);
+  ctx.quadraticCurveTo(x+w*.26,y+h*1.02,x+w*.14,y+h);
+  ctx.quadraticCurveTo(x,y+h*.95,x+w*.05,y+h*.5);
+  ctx.quadraticCurveTo(x+w*.1,y,x+w*.22,y);
+  ctx.closePath();ctx.fill();
+  ctx.globalAlpha=solid?.9:.5;ctx.fillStyle='#10151c';          // d-pad and buttons cut out
+  ctx.fillRect(x+w*.2,y+h*.4,w*.2,h*.12);ctx.fillRect(x+w*.24,y+h*.26,w*.12,h*.4);
+  ctx.beginPath();ctx.arc(x+w*.66,y+h*.5,w*.05,0,7);ctx.arc(x+w*.78,y+h*.38,w*.05,0,7);ctx.fill();
+  ctx.restore();
+}
+/* Pad icons: the fill height is the battery. Dashed grey = not pressed yet; solid player colour = joined; ? = level unknown. */
+const levelOf=s=>{const m=/(\d+)%/.exec(s||'');if(m)return +m[1]/100;const w={Full:1,Good:.75,'Very low':.25,Empty:0}[String(s).split(',')[0]];return w==null?null:w;};
+function padShape(x,y,w){
+  const h=w*.62;ctx.beginPath();ctx.moveTo(x+w*.22,y);ctx.lineTo(x+w*.78,y);
+  ctx.quadraticCurveTo(x+w*.9,y,x+w*.95,y+h*.5);ctx.quadraticCurveTo(x+w,y+h*.95,x+w*.86,y+h);ctx.quadraticCurveTo(x+w*.74,y+h*1.02,x+w*.66,y+h*.78);
+  ctx.lineTo(x+w*.34,y+h*.78);ctx.quadraticCurveTo(x+w*.26,y+h*1.02,x+w*.14,y+h);ctx.quadraticCurveTo(x,y+h*.95,x+w*.05,y+h*.5);ctx.quadraticCurveTo(x+w*.1,y,x+w*.22,y);ctx.closePath();
+}
+function drawBatteryPad(x,y,w,color,level,pressed){
+  const h=w*.62,f=level==null?1:Math.max(.12,level);
+  ctx.save();padShape(x,y,w);ctx.fillStyle='rgba(0,0,0,.45)';ctx.fill();
+  ctx.save();ctx.clip();ctx.globalAlpha=level==null?.35:1;ctx.fillStyle=level!=null&&level<=.25?THEME.bad:color;ctx.fillRect(x,y+h*(1-f),w,h*f);ctx.restore();
+  padShape(x,y,w);if(!pressed&&ctx.setLineDash)ctx.setLineDash([3,3]);ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();ctx.restore();
+  if(level==null)txt('?',x+w/2,y+h*.62,13,'#fff','center');
+}
+function drawPadIcons(){
+  const w=38,gap=8;let x=VW-12-w;
+  const icon=(color,level,pressed,label)=>{if(x<8)return;drawBatteryPad(x,12,w,color,level,pressed);if(label)txt(label,x+w/2,12+w*.62+16,11,color,'center');x-=w+gap;};
+  const seen=pads();
+  for(const p of seen){
+    const pl=slotOf(padId(p));
+    icon(pl?COLORS[pl.slot]:'#9aa0a6',levelOf(padBattery(p)),true,pl?'P'+(pl.slot+1):(state==='lobby'?'press':'join'));
+  }
+  const left=seen.map(p=>String(p.id).toLowerCase());   // allowed controllers that have not pressed anything yet
+  battery.devs.forEach((s,dv)=>{
+    const h=n=>n.toString(16).padStart(4,'0'),k=left.findIndex(id=>id.includes(h(dv.vendorId))&&id.includes(h(dv.productId)));
+    if(k>=0){left.splice(k,1);return;}
+    icon('#9aa0a6',levelOf(s.level),false,'press');
+  });
+}
+/* Before anyone joins: only the join heading and the control help. The round options (Game, Length, Rounds, Screen, Map, CPU players, mode options)
+   and the player tiles appear once the first player joins. Colours: heading go, Keyboard N = player colour N, controller = link, note = dim. */
+function drawPreJoin(cx,y,compact){
+  const size=compact?13:15,lineH=compact?19:23;
+  y+=compact?10:34;
+  txt('Press any button to join',cx,y+34,compact?24:30,THEME.go,'center');
+  SCHEMES.forEach((k,i)=>txt('Keyboard '+(i+1)+':  '+devHint(k.id),cx,y+68+i*lineH,size,COLORS[i],'center',false));               // slot colour
+  txt('Controller:  '+devHint('pad'),cx,y+68+SCHEMES.length*lineH,size,THEME.link,'center',false);                                  // theme link colour
+  if(!pads().length&&!battery.devs.size)txt('Controllers appear after their first button press',cx,y+68+(SCHEMES.length+1)*lineH,size-3,THEME.dim,'center',false);
+}
+function drawLobby(){
+  hits.length=0;
+  ctx.fillStyle='rgba(0,0,0,.62)';ctx.fillRect(0,0,VW,VH);
+  const cx=VW/2,compact=VH<640,j=slots.filter(Boolean);
+  let y=Math.max(compact?34:46,VH*(compact?.09:.13));
+  txt(APP_TITLE,cx,y,Math.min(64,VW/10,compact?44:64),THEME.title,'center');y+=compact?26:42;
+  txt(APP_TAGLINE,cx,y,compact?15:18,'#ddd','center');y+=compact?30:46;
+  if(!j.length){drawPreJoin(cx,y,compact);drawLobbyFooter(cx,j);return;}   // nothing but the join help until a button is pressed
+  // shared round options, exactly like the first menu
+  const dense=lobbyRows().length>6,sz=compact?(dense?16:18):(dense?20:22),rh=compact?(dense?24:28):(dense?28:34);   // more rows = tighter rows
+  const LR=lobbyRows();
+  LR.forEach((r,i)=>{
+    const here=j.filter(p=>!p.ready&&!p.wheel&&p.row===i-LR.length),sel=here.length>0;
+    menuRow(cx,y,r.label,r.val(),{sz,sel,adj:true});
+    ctx.font='bold '+sz+'px system-ui,sans-serif';
+    const lw=ctx.measureText((sel?'▶ ':'')+r.label).width;
+    here.forEach((p,k)=>drawBadge(cx-14-lw-18-k*18,y-sz*.32,sz*.3,{color:COLORS[p.slot],ci:p.slot},{map:true}));   // whose cursor is here: that player's badge
+    hits.push({x:cx-300,y:y-sz,w:600,h:rh,fn:()=>{r.adj(1);optionsChanged();}});
+    y+=rh;
+  });
+  y+=compact?8:18;
+  // players: fixed-size tiles in a centred grid. Tiles keep their size while they fit: a full row wraps to a new row first, and only when
+  // the rows no longer fit the screen do the tiles shrink. The "press any button" tile is just another tile at the end (the only one when nobody has joined).
+  const hs=compact?12:15,hh=compact?16:20;
+  const items=j.map(p=>({p}));if(slots.includes(null))items.push({join:true});
+  const n=items.length,prh=compact?26:30,psz=compact?16:18,bh=76+3*prh+54,nw=272,nh=j.length?bh+6:84;   // the lone join tile needs no player-sized height
+  const availW=VW-24,availH=Math.max(120,VH-(IS_TOUCH?150:100)-y-44);
+  let cols=Math.min(n,Math.max(1,Math.floor(availW/nw))),sc=1;
+  if(Math.ceil(n/cols)*nh>availH){       // wrapping is not enough: pick the column count that keeps tiles biggest
+    let best=0;
+    for(let c=1;c<=n;c++){const r=Math.ceil(n/c),q=Math.min(1,availW/(c*nw),availH/(r*nh));if(q>best+1e-6){best=q;cols=c;}}
+    sc=Math.max(.45,best);
+  }
+  const rows=Math.ceil(n/cols);
+  items.forEach((it,k)=>{
+    const r=Math.floor(k/cols),inRow=Math.min(cols,n-r*cols);          // each row is centred on its own
+    const gx=(VW-inRow*nw*sc)/2+(k%cols)*nw*sc,gy=y+r*nh*sc;
+    ctx.save();ctx.translate(gx,gy);ctx.scale(sc,sc);LT={s:sc,ox:gx,oy:gy};
+    const lx=nw/2;
+    if(it.p)drawPlayer(it.p,lx,0,nw-10,bh,psz,prh);
+    else{
+      ctx.fillStyle=THEME.go;ctx.fillRect(lx-(nw-10)*.42,0,(nw-10)*.84,3);
+      txt('Press any button',lx,36,psz+4,THEME.go,'center');
+      txt('to join',lx,36+psz+10,psz+4,THEME.go,'center');
+    }
+    ctx.restore();LT={s:1,ox:0,oy:0};
+  });
+  y+=rows*nh*sc+8;
+  y=Math.min(y,VH-(IS_TOUCH?150:100));
+  if(j.length&&j.every(p=>p.ready)&&graceT>0){
+    txt('Starting in '+Math.max(0,Math.ceil(GRACE_START-graceT))+'...',cx,y+16,30,THEME.go,'center');
+    txt('anyone: BACK to cancel',cx,y+42,15,THEME.hint,'center',false);
+  }else if(j.length){
+    wrapLines('Up/Down choose a row · Left/Right change · OK select · BACK step back · everyone ready = round starts',Math.min(VW-40,780),15)
+      .forEach((l,i)=>txt(l,cx,y+16+i*20,15,THEME.hint,'center',false));
+  }
+  drawLobbyFooter(cx,j);
+}
+/* pad icons, status message, bottom line, settings hit area, touch START: shared by the pre-join screen and the full lobby */
+function drawLobbyFooter(cx,j){
+  drawPadIcons();
+  if(lobbyMsgT>0)txt(lobbyMsg,cx,VH-(IS_TOUCH?76:46),16,THEME.title,'center');
+  const np=pads().length;
+  txt(buildLabel(),12,VH-12,12,'#888','left',false);
+  txt('Tab / Select = settings   ·   '+np+' controller'+(np===1?'':'s'),VW-12,VH-12-(VW<640?16:0),13,THEME.hint,'right',false);
+  hits.push({x:VW-340,y:VH-32,w:340,h:32,fn:()=>openSettings('mouse')});
+  if(IS_TOUCH&&j.length){
+    rrect(cx-90,VH-64,180,44,12,THEME.go);txt('START',cx,VH-34,24,'#06240f','center',false);
+    hits.push({x:cx-90,y:VH-64,w:180,h:44,fn:()=>startRound()});
+  }
+}
+/* ONE renderer for the lobby settings and the in-game (pause) settings, so both look identical:
+   o = {veil, sub, cats[], cat, focus('cat'|'panel'), st{cur,scroll}, rows(maxW), confirm, pick(itemIdx,row), pickCat(i), hint} */
+function drawSettingsClassic(o){
+  const cx=VW/2,compact=VH<640,st=o.st;
+  const st_=o.style||{},boxed=st_.box||st_.line,head=boxed?o.head||0:0,size=Math.min(compact?40:56,VW/10);
+  let y=Math.max(compact?34:44,VH*(compact?.08:.11))+0;
+  y=Math.max(y,(o.top||0)+size*.72);if(head===1)y=Math.max(y,(o.top||0)+size+6);
+  const tabsY=y+(compact?48:62),bw=Math.min(VW-16,760),bx=cx-bw/2,bb=VH-(compact?40:50);
+  const by=head===1?y-size-6:head===2?tabsY-6:head===3?tabsY-28:tabsY+(compact?18:26);
+  const dim=(x,yy,w,h)=>{ctx.fillStyle='rgba(0,0,0,'+o.veil+')';ctx.fillRect(x,yy,w,h);};
+  if(!boxed)dim(0,0,VW,VH);
+  else{   // outside the border and inside it have their own see-through level
+    // dim everything except the box, cut with the same 12px rounded corners as the box itself
+    ctx.beginPath();ctx.rect(0,0,VW,VH);ctx.moveTo(bx+12,by);
+    ctx.arcTo(bx+bw,by,bx+bw,bb,12);ctx.arcTo(bx+bw,bb,bx,bb,12);ctx.arcTo(bx,bb,bx,by,12);ctx.arcTo(bx,by,bx+bw,by,12);ctx.closePath();
+    ctx.fillStyle='rgba(0,0,0,'+o.veil+')';ctx.fill('evenodd');
+    rrect(bx,by,bw,bb-by,12,'rgba(0,0,0,'+o.inside+')');
+    if(st_.line)rrect(bx,by,bw,bb-by,12,null,'rgba(255,210,63,'+Math.max(.4,Math.min(1,.6*o.alpha))+')',2);
+  }
+  txt('SETTINGS',cx,y,size,THEME.title,'center');y+=compact?22:28;
+  txt(o.sub,cx,y,14,THEME.link,'center',false,Math.min(VW-24,720));y+=compact?26:34;
+  // sections as one centred line
+  let tsz=VW<640?13:17,gap=VW<640?12:28,ws,total;
+  for(;;){ctx.font='bold '+tsz+'px system-ui,sans-serif';
+    ws=o.cats.map(n=>ctx.measureText(n).width);total=ws.reduce((a,b)=>a+b,0)+gap*(o.cats.length-1);
+    if(total<=VW-16||tsz<=9)break;tsz--;gap=Math.max(8,gap-1);}
+  if(head===2)rrect(cx-total/2-14,y-tsz-3,total+28,tsz+16,10,'#1d130d','rgba(255,210,63,.6)',1);
+  if(head===3){ctx.fillStyle='rgba(255,210,63,.45)';ctx.fillRect(bx+14,y+12,bw-28,1);}
+  let tx=cx-total/2;
+  o.cats.forEach((n,i)=>{
+    const on=i===o.cat,col=on?(o.focus==='cat'?THEME.title:'#fff'):'#8b97a8';
+    txt(n,tx,y,tsz,col,'left',on);
+    if(on){ctx.fillStyle=col;ctx.fillRect(tx,y+6,ws[i],3);}
+    const ii=i;hits.push({x:tx-6,y:y-tsz-4,w:ws[i]+12,h:tsz+16,fn:()=>o.pickCat(ii)});
+    tx+=ws[i]+gap;
+  });
+  y+=compact?22:30;
+  const a=o.alpha||1;
+  // rows: the same grey-label / white-value look as the first menu
+  const bottom=VH-(compact?46:58),rowH=(compact?27:32)*(o.rowScale||1),vis=Math.max(3,Math.floor((bottom-y)/rowH)),sz=compact?17:20;
+  const mw=Math.min(VW-16,760),L=cx-mw/2+34,W=mw-68,R=L+W,al=alignIdx(),rows=o.rows(W);
+  const itemIdx=[];rows.forEach((r,i)=>{if(r.k==='t')itemIdx.push(i);});
+  if(st.cur>=itemIdx.length)st.cur=Math.max(0,itemIdx.length-1);
+  const cr=itemIdx[st.cur];
+  const seen=o.cat+'/'+st.cur+'/'+o.focus, moved=st.seen!==seen;st.seen=seen;st.max=Math.max(0,rows.length-vis);
+  if(cr!==undefined&&moved){if(cr<st.scroll)st.scroll=cr;if(cr>=st.scroll+vis)st.scroll=cr-vis+1;}
+  st.scroll=clamp(st.scroll,0,Math.max(0,rows.length-vis));
+  const end=Math.min(rows.length,st.scroll+vis);
+  for(let i=st.scroll;i<end;i++){   // one bordered card behind each controller's rows
+    const c=rows[i].card;if(!c||(i>st.scroll&&rows[i-1].card===c))continue;
+    let n=1;while(i+n<end&&rows[i+n].card===c)n++;
+    const top=y+(i-st.scroll)*rowH+2,h=n*rowH+4;
+    rrect(cx-mw/2+14,top,mw-28,h,10,'rgba(0,0,0,.45)',c.color,2);
+  }
+  for(let i=st.scroll;i<end;i++){
+    const r=rows[i],ry=y+(i-st.scroll)*rowH+rowH*.7;
+    if(r.k==='kv'){txt(r.label,L,ry,15,THEME.label,'left',false,W*.3);txt(r.value,L+W*.32,ry,15,r.c,'left',false,W*.68);continue;}
+    if(r.card&&r.k==='i'){txt(r.t,L,ry,r.sz,r.c,'left',false,W);continue;}
+    if(r.k==='i'){txt(r.t,al?L:cx,ry,r.sz,r.c,al?'left':'center',a<.7,W);continue;}
+    const sel=o.focus==='panel'&&itemIdx[st.cur]===i,warn=o.confirm===r.key;
+    if(st_.row)rrect(bx+10,ry-sz-2,bw-20,rowH-4,7,'rgba(255,255,255,'+(sel?.26:.09)*a+')');
+    const col=warn?'#ff8a8a':(!r.adj&&!sel?THEME.link:(sel?THEME.title:'#fff'));
+    const label=(sel?'▶ ':'')+r.t,val=(r.adj&&sel?'◀ ':'')+r.v+(r.adj&&sel?' ▶':''),lc=sel?'#fff':THEME.label;
+    if(al===0){txt(label,cx-14,ry,sz,lc,'right',true,cx-14-L);txt(val,cx+14,ry,sz,col,'left',true,R-cx-14);}
+    else if(al===1){txt(label,L,ry,sz,lc,'left',true,W*.56);txt(val,R,ry,sz,col,'right',true,W*.4);}
+    else{txt(label,L,ry,sz,lc,'left',true,W*.52);txt(val,L+W*.56,ry,sz,col,'left',true,W*.44);}
+    const ii=itemIdx.indexOf(i);
+    hits.push({x:cx-mw/2,y:ry-sz,w:mw,h:rowH,fn:()=>o.pick(ii,r)});
+  }
+  if(st.scroll>0)txt('▲',cx+mw/2-12,y+14,13,THEME.hint,'right',false);
+  if(st.scroll+vis<rows.length)txt('▼',cx+mw/2-12,bottom-6,13,THEME.hint,'right',false);
+  drawPadIcons();
+  const hl=wrapLines(o.hint,VW-40,14);
+  hl.forEach((l,i)=>txt(l,cx,VH-12-(hl.length-1-i)*18,14,THEME.hint,'center',false));
+}
+function drawSettings(){
+  hits.length=0;
+  if(capture){drawCapture();return;}
+  drawSettingsScreen({veil:.74,sub:'Opened by '+set.by,cats:SET_CATS,cat:set.cat,focus:set.focus,st:set,rows:mw=>buildPanel(set.cat,mw),confirm:set.confirm,
+    pickCat:i=>{set.cat=i;set.focus='cat';set.cur=0;set.scroll=0;set.confirm=null;},
+    pick:(ii,r)=>{set.focus='panel';set.cur=ii;r.act(r.adj?1:0);},
+    hint:set.focus==='cat'?'Left/Right choose a section · Down or OK opens it · BACK or Start closes':'Up/Down move · Left/Right adjust · OK select · BACK to sections · Start closes'});
+}
+function drawPause(){
+  hits.length=0;
+  if(pauseView==='settings'){drawPauseSettings();return;}
+  ctx.fillStyle='rgba(0,0,0,.65)';ctx.fillRect(0,0,VW,VH);
+  const cx=VW/2;let y=VH*.28;
+  txt('PAUSED',cx,y,56,THEME.title,'center');y+=40;
+  txt(pauseMsg||pauseBy,cx,y,20,pauseMsg?'#ff8a8a':THEME.link,'center');y+=54;
+  pauseItems().forEach((t,i)=>{
+    const on=i===pauseCur;
+    txt(t,cx,y,26,on?'#fff':THEME.label,'center');
+    if(on){ctx.font='bold 26px system-ui,sans-serif';txt('▶',cx-ctx.measureText(t).width/2-24,y,26,THEME.title,'center');}
+    const idx=i;hits.push({x:cx-150,y:y-28,w:300,h:40,fn:()=>{pauseCur=idx;pauseNav('ok');}});
+    y+=46;
+  });
+  txt('Up/Down · OK select · BACK resumes',cx,y+10,15,THEME.hint,'center',false);
+}
+/* Pause > Settings: the live subset of SETTINGS drawn by the SAME renderer as the lobby settings (title, "opened by" line, section line, rows with notes).
+   The veil is a little lighter so the world behind (maps, layout, shared map position) is still visible while you change things. */
+const pauseSt={get cur(){return pauseSetCur;},set cur(v){pauseSetCur=v;},get scroll(){return pauseSetScroll;},set scroll(v){pauseSetScroll=v;}};
+function drawPauseSettings(){
+  drawSettingsScreen({veil:.68,sub:pauseBy||pauseMsg,cats:['Display'],cat:0,focus:'panel',st:pauseSt,rows:liveRows,confirm:null,
+    pickCat:()=>{},pick:(ii,r)=>{pauseSetCur=ii;r.act(1);},
+    hint:'Up/Down move · Left/Right change · OK next value · BACK returns to pause'});
+}
+/* F3: leader, and per player progress / gap / help, the numbers Adaptive works from */
+function drawDebug(){
+  if(!CFG.debug||!players.length)return;
+  const hs=12,lh=16,lines=['DEBUG  lead '+Math.round(dbg.lead)+'  FULL_GAP '+ADAPT.FULL_GAP+'  '+ADAPT.MODE+'  t '+roundT.toFixed(1)];
+  for(const c of players){const gap=Math.max(0,dbg.lead-c.prog);lines.push(c.label.slice(0,10)+'  '+lvLabel(c)+'  prog '+Math.round(c.prog)+'  gap '+Math.round(gap)+'  v '+Math.round(Math.hypot(c.vx,c.vy))+(c.out?'  OUT':'')+(c.finished?'  DONE':''));}
+  ctx.font=hs+'px monospace';let w=0;for(const l of lines)w=Math.max(w,ctx.measureText(l).width);
+  const x=8,y=VH-lines.length*lh-(IS_TOUCH?140:10);
+  dbg.rect={x:x-4,y:y-14,w:w+12,h:lines.length*lh+8};
+  rrect(x-4,y-14,w+12,lines.length*lh+8,6,'rgba(0,0,0,.7)');
+  lines.forEach((l,i)=>{ctx.font=hs+'px monospace';ctx.textAlign='left';ctx.fillStyle=i?'#d6f5d6':THEME.title;ctx.fillText(l,x,y+i*lh);});
+}
+/* Diagnostics (F3): each human's last key / button press, shown in THEIR pane until their next press.
+   The chip goes to the first free spot of the pane (bottom-right, bottom-left, bottom-centre, top-centre under the timer) that does not overlap
+   the pane's map, the shared map, the debug text panel, the touch controls, or the HUD, so it never covers the play area's controls. */
+const rectsHit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+function keyLogLayout(panes){
+  const out=[],jobs=mapJobs(panes),avoid=[];
+  if(dbg.rect)avoid.push(dbg.rect);
+  for(const j of jobs)avoid.push(j.rect);
+  ctx.font='bold 13px system-ui,sans-serif';
+  for(const p of panes){
+    const hs=p.list.filter(c=>c.human);if(!hs.length)continue;
+    const rows=hs.map(c=>{const lp=lastPress[c.dev];return {c,text:lp?lp.label:'—',t:lp?lp.t:0};});
+    const w=Math.min(p.w-20,Math.max.apply(null,rows.map(r=>ctx.measureText('P1  '+r.text).width))+46),rh=24,h=rows.length*(rh+3)-3,m=8;
+    const low=p.y+p.h-h-m-(IS_TOUCH?130:0),above=dbg.rect?Math.min(low,dbg.rect.y-h-6):low,mid=p.y+(p.h-h)/2,top=p.y+54;
+    const xs=[p.x+p.w-w-m,p.x+m,p.x+(p.w-w)/2];
+    const ys=[low,above,mid,top,p.y+p.h*.7-h/2];                      // preference order: bottom, just above the debug panel, middle, under the timer
+    const spots=[];for(const y of ys)for(const x of xs)spots.push({x,y});
+    const taken=out.map(o=>o.rect);
+    const fits=sp=>{const r={x:sp.x,y:sp.y,w,h};return r.x>=p.x&&r.x+r.w<=p.x+p.w&&r.y>=p.y&&r.y+r.h<=p.y+p.h&&avoid.concat(taken).every(a=>!rectsHit(r,a));};
+    const pick=spots.find(fits)||spots[0];
+    out.push({pane:p,rows,rect:{x:pick.x,y:pick.y,w,h},rh});
+  }
+  return out;
+}
+function drawKeyLog(panes){
+  if(!CFG.debug||state==='lobby')return;
+  const now=performance.now();
+  for(const L of keyLogLayout(panes)){
+    ctx.save();ctx.beginPath();ctx.rect(L.pane.x,L.pane.y,L.pane.w,L.pane.h);ctx.clip();
+    L.rows.forEach((r,i)=>{
+      const x=L.rect.x,y=L.rect.y+i*(L.rh+3),fresh=r.t&&now-r.t<350;
+      rrect(x,y,L.rect.w,L.rh,8,fresh?'rgba(255,255,255,.32)':'rgba(0,0,0,.62)',fresh?'#fff':'rgba(255,255,255,.25)',1.5);
+      drawBadge(x+13,y+L.rh/2,7,r.c);
+      ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='left';ctx.fillStyle=r.t?THEME.text:THEME.hint;ctx.fillText('P'+(r.c.slot+1)+'  '+r.text,x+26,y+L.rh/2+4.5);
+    });
+    ctx.restore();
+  }
+}
+function drawResults(){
+  hits.length=0;
+  ctx.fillStyle='rgba(0,0,0,.78)';ctx.fillRect(0,0,VW,VH);
+  if(!results)return;
+  const cx=VW/2,two=VW>=760&&results.classes.length>0;
+  txt(results.n>1?'ROUND '+results.round+' / '+results.n:'RESULTS',cx,Math.min(50,VH*.09),44,THEME.title,'center');
+  results.summary.forEach((l,i)=>txt(l,cx,Math.min(50,VH*.09)+24+i*20,16,THEME.link,'center',false));
+  const colW=two?Math.min(380,VW/2-30):Math.min(420,VW-40);
+  const lx=two?cx-colW-14:cx-colW/2,y0=Math.min(84,VH*.15);
+  const rowH=Math.min(34,(VH-y0-80)/Math.max(results.overall.length+1,6));
+  txt('Overall',lx,y0+14,18,THEME.link,null,false);
+  results.overall.forEach((c,i)=>{
+    const y=y0+36+i*rowH;
+    ctx.fillStyle=c.color;ctx.fillRect(lx,y-rowH*.62,6,rowH*.8);
+    if(!identNone())drawBadge(lx+20,y-rowH*.22,rowH*.27,c);
+    txt((i+1)+'.  '+c.label,lx+(identNone()?14:44),y,rowH*.62,'#fff');
+    txt(curMode().resultText(c),lx+colW,y,rowH*.6,c.finished||c.score?'#fff':THEME.hint,'right');
+  });
+  if(results.classes.length){
+    const rx=two?cx+14:lx;let y=two?y0+14:y0+36+results.overall.length*rowH+24;
+    txt(results.multi?'By class (strongest first)':'Your level',rx,y,18,THEME.link,null,false);y+=rowH;
+    for(const cl of results.classes){
+      txt(LEVELS[cl.lv].name,rx,y,rowH*.62,THEME.title,null,false);y+=rowH*.9;
+      cl.list.forEach((c,i)=>{
+        if(!identNone())drawBadge(rx+16,y-rowH*.2,rowH*.26,c);
+        txt((i+1)+'. '+c.label,rx+(identNone()?14:34),y,rowH*.58,'#fff',null,false);
+        txt(curMode().resultText(c),rx+colW,y,rowH*.56,c.finished?'#fff':THEME.hint,'right',false);
+        y+=rowH*.85;
+      });
+      y+=rowH*.2;
+    }
+  }
+  if(results.n>1){   // running totals for a series of rounds
+    const tl=Object.keys(series.totals).map(k=>({k:+k,v:series.totals[k]})).sort((a,b)=>b.v-a.v);
+    const line='Series after round '+results.round+': '+tl.map(t=>'P'+(t.k+1)+' '+t.v).join('   ');
+    wrapLines(line,VW-40,16).forEach((l,i)=>txt(l,cx,VH-70+i*20,16,THEME.title,'center',false));
+  }
+  const more=results.n>1&&results.round<results.n;
+  txt(more?(IS_TOUCH?'Tap for next round':'OK = next round   ·   BACK = lobby'):(IS_TOUCH?'Tap for lobby':'OK / BACK = lobby'),cx,VH-24,22,THEME.go,'center');
+}
+
+
+function drawCapture(){
+  ctx.fillStyle='rgba(0,0,0,.8)';ctx.fillRect(0,0,VW,VH);
+  const cx=VW/2,sc=SCHEMES.find(x=>x.id===capture.sid),st=BIND_STEPS[capture.step];
+  txt('REBIND KEYS',cx,VH*.25,44,THEME.title,'center');
+  txt('Keyboard '+(SCHEMES.indexOf(sc)+1)+'  ('+sc.n+')',cx,VH*.25+34,18,THEME.link,'center',false);
+  txt('Press the key for',cx,VH*.45,22,THEME.label,'center');
+  txt(st[1].toUpperCase(),cx,VH*.45+60,64,THEME.text,'center');
+  txt('step '+(capture.step+1)+' of '+BIND_STEPS.length+'   ·   Esc cancels',cx,VH*.45+100,15,THEME.hint,'center',false);
+  if(capture.msg)txt(capture.msg,cx,VH*.45+136,18,THEME.bad,'center',false);
+}
+/* Settings keeps the original centred look. These add translucent rows, a section or a border, and set how see-through they are (LB/RB, [ ] or click). */
+const VIEWS=[{n:'Original'},{n:'Rows',row:1},{n:'Section',box:1},{n:'Border',line:1},{n:'All three',row:1,box:1,line:1}];
+const viewIdx=()=>VIEWS[CFG.look]?CFG.look:4;
+function cycleView(d){CFG.look=(viewIdx()+d+VIEWS.length)%VIEWS.length;saveCfg();}
+const SEE=[{n:'Solid',a:1.3},{n:'Normal',a:1},{n:'Clear',a:.6},{n:'Glass',a:.3}];
+const seeIdx=()=>SEE[CFG.see]?CFG.see:2;
+function cycleSee(d){CFG.see=(seeIdx()+(d||1)+SEE.length)%SEE.length;saveCfg();}
+const ALIGNS=['Centred','Spread','Left'];
+const alignIdx=()=>ALIGNS[CFG.align]?CFG.align:2;
+function cycleAlign(d){CFG.align=(alignIdx()+(d||1)+ALIGNS.length)%ALIGNS.length;saveCfg();}
+const OUT=['Same','Solid','Normal','Clear','Glass'],HEADS=['Above box','Inside box','On border','Tabs in box'];
+const outIdx=()=>OUT[CFG.outer]?CFG.outer:4, headIdx=()=>HEADS[CFG.head]?CFG.head:3;
+function cycleOut(d){CFG.outer=(outIdx()+(d||1)+OUT.length)%OUT.length;saveCfg();}
+function cycleHead(d){CFG.head=(headIdx()+(d||1)+HEADS.length)%HEADS.length;saveCfg();}
+if(!CFG.ui3){CFG.look=4;CFG.see=2;CFG.outer=4;CFG.head=0;CFG.align=2;CFG.ui3=1;saveCfg();}
+if(!CFG.ui4){CFG.head=3;CFG.ui4=1;saveCfg();}   // one-time move to the new defaults
+/* the selector bar: every look option is here; it wraps and leaves the top right free for the controller icons */
+function selectorBar(){
+  const list=[['◀',()=>cycleView(-1)],['Style: '+VIEWS[viewIdx()].n,()=>cycleView(1)],['▶',()=>cycleView(1)],
+    ['Inside: '+SEE[seeIdx()].n,()=>cycleSee(1)],['Outside: '+OUT[outIdx()],()=>cycleOut(1)],['Header: '+HEADS[headIdx()],()=>cycleHead(1)],['Text: '+ALIGNS[alignIdx()],()=>cycleAlign(1)]];
+  ctx.font='bold 13px system-ui,sans-serif';
+  const maxX=Math.max(260,VW-(VW<640?8:190));let x=8,y=6;
+  const chips=list.map(([t,fn])=>{const w=Math.max(30,ctx.measureText(t).width+18);if(x+w>maxX&&x>8){x=8;y+=32;}const c={t,fn,x,y,w};x+=w+6;return c;});
+  return {chips,bottom:y+32};
+}
+function drawSettingsScreen(o){
+  const bar=selectorBar();
+  drawSettingsClassic(Object.assign({},o,{top:bar.bottom,veil:Math.min(.95,o.veil*SEE[outIdx()?outIdx()-1:seeIdx()].a),inside:Math.min(.95,.7*SEE[seeIdx()].a),head:headIdx(),style:VIEWS[viewIdx()],alpha:SEE[seeIdx()].a}));
+  for(const c of bar.chips){rrect(c.x,c.y,c.w,28,8,'rgba(0,0,0,.55)','rgba(255,210,63,.45)',1);txt(c.t,c.x+c.w/2,c.y+19,13,'#fff','center',false);hits.push({x:c.x,y:c.y,w:c.w,h:28,fn:c.fn});}
+}
+/* mouse wheel and finger drag scroll the list */
+function scrollSettings(n){
+  if(state==='lobby'&&set.open)set.scroll=clamp(set.scroll+n,0,set.max||0);
+  else if(state==='paused'&&pauseView==='settings')pauseSetScroll=clamp(pauseSetScroll+n,0,pauseSt.max||0);
+}
+let dragY=null,wheelSum=0;
+cv.addEventListener('wheel',e=>{wheelSum+=e.deltaY*(e.deltaMode?30:1);const n=Math.trunc(wheelSum/30);if(n){wheelSum-=n*30;scrollSettings(n);}},{passive:true});
+cv.addEventListener('pointerdown',e=>{dragY=e.pointerType==='touch'?e.clientY:null;});
+cv.addEventListener('pointermove',e=>{if(dragY===null)return;const n=Math.trunc((dragY-e.clientY)/28);if(n){dragY-=n*28;scrollSettings(n);}});
+cv.addEventListener('pointerup',()=>{dragY=null;});
+/* ---------- main loop and start-up (keep start-up calls here, last) ---------- */
+function frame(ts){
+  const dt0=Math.min(.1,(ts-last)/1000||0);last=ts;
+  pollPads();processNav();
+  if(set.confirmT>0){set.confirmT-=dt0;if(set.confirmT<=0)set.confirm=null;}
+  if(state==='lobby'){
+    lobbyTick(dt0);
+    const t=ts/1000;cam.x=WW/2+Math.cos(t*.15)*300;cam.y=WH/2+Math.sin(t*.12)*200;cam.s=clamp(Math.min(VW,VH)/900,.35,1);
+  }else if(state==='count'||state==='play'||state==='done'){
+    acc+=dt0;let n=0;
+    while(acc>=1/60&&n<5){update(1/60);acc-=1/60;n++;if(state==='paused'||state==='lobby')break;}
+    if(n===5)acc=0;
+    if(state!=='paused'&&state!=='lobby')updateCams(dt0);
+  }
+  drawFrameWorld();
+  if(state==='lobby'){if(set.open)drawSettings();else drawLobby();}
+  else if(state==='paused')drawPause();
+  else if(state==='done')drawResults();
+  else hits.length=0;
+  requestAnimationFrame(frame);
+}
+buildWorld(true);
+if(IS_TOUCH)joinDevice('touch');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
